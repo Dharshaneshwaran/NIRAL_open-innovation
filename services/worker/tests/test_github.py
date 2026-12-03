@@ -107,3 +107,25 @@ def test_clean_markdown_drops_badge_rows():
     md = "[![npm](https://img.shields.io/x.svg)](https://npmjs.com/x) [![ci](b.svg)](ci.yml)\nText [link](https://a.b) stays."
     out = clean_markdown(md)
     assert "[](" not in out and "npmjs" not in out and "Text [link](https://a.b) stays." in out
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_github_outage_is_retryable(status):
+    with pytest.raises(FetchError) as e:
+        extract_repo("https://github.com/a/b", client({"/repos/a/b": httpx.Response(status)}))
+    assert e.value.retryable
+
+
+def test_network_error_is_retryable():
+    def boom(req):
+        raise httpx.ConnectError("down")
+
+    c = httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(boom))
+    with pytest.raises(FetchError) as e:
+        extract_repo("https://github.com/a/b", c)
+    assert e.value.retryable
+
+
+def test_clean_markdown_decodes_html_entities_outside_code():
+    out = clean_markdown("-53% code &middot; -41% time &amp; more\n```\na &amp;&amp; b\n```\n")
+    assert "-53% code · -41% time & more" in out and "a &amp;&amp; b" in out

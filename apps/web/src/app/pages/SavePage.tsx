@@ -99,8 +99,8 @@ export function SavePage() {
                   autoFocus
                 />
                 <span className={cn('block text-xs', urls.length > MAX_LINKS ? 'text-destructive' : 'text-muted-foreground')}>
-                  {urls.length} link{urls.length === 1 ? '' : 's'} (up to {MAX_LINKS}). Articles, docs and web pages are read now;
-                  reels, videos, posts and PDFs are saved but not read yet.
+                  {urls.length} link{urls.length === 1 ? '' : 's'} (up to {MAX_LINKS}). Articles, docs, web pages, GitHub repos,
+                  Instagram reels and YouTube videos are read; other social posts and PDFs are saved but not read yet.
                 </span>
               </label>
             ) : (

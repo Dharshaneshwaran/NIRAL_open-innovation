@@ -7,6 +7,7 @@ and the default-branch README as raw markdown, split by headings like docs.
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from urllib.parse import quote, urlsplit
@@ -71,7 +72,7 @@ def clean_markdown(md: str) -> str:
         if in_code:
             out.append(line)
             continue
-        text = EMPTY_LINK.sub("", TAG.sub("", IMAGE.sub("", line)))
+        text = html.unescape(EMPTY_LINK.sub("", TAG.sub("", IMAGE.sub("", line))))  # &middot; -> ·
         if not text.strip() and line.strip():  # badge rows, image-only lines, layout HTML
             continue
         out.append(text)
