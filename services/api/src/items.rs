@@ -363,6 +363,26 @@ pub async fn get_item(
     }))
 }
 
+/// `POST /v1/items/{id}/retry`: put a failed item back in the worker queue with fresh attempts.
+/// Items that are not failed are left as they are (the call is safe to repeat).
+pub async fn retry_item(
+    State(st): State<AppState>,
+    ctx: TeamCtx,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<ItemEnvelope<ItemSummary>>), ApiError> {
+    sqlx::query(
+        "UPDATE items SET status = 'queued', attempts = 0, next_attempt_at = NULL, locked_at = NULL,
+                error = NULL, updated_at = now()
+          WHERE id = $1 AND team_id = $2 AND status = 'failed'",
+    )
+    .bind(id)
+    .bind(ctx.team_id)
+    .execute(&st.db)
+    .await?;
+    let item = load_summary(&st, ctx.team_id, id).await?; // 404 when not in this team
+    Ok((StatusCode::ACCEPTED, Json(ItemEnvelope { item })))
+}
+
 /// Full item with its chunks, for this team only (shared by REST and MCP `get_item`).
 pub async fn load_detail(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemDetail, ApiError> {
     // Independent queries run concurrently: each is one network round trip to Neon.

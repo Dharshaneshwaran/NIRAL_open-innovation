@@ -71,6 +71,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/teams", post(account::create_team))
         .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
+        .route("/v1/items/{id}/retry", post(items::retry_item))
         .route("/v1/search", get(search::search))
         .route("/v1/map", get(map::get_map))
         .route("/v1/tokens", get(tokens::list).post(tokens::create))

@@ -178,6 +178,9 @@ Therefore:
 ### 4.8 `repo`
 - GitHub REST API: description, topics, stars, default branch README (rendered to text,
   split by headings). Token [OPEN] to avoid low unauthenticated limits.
+- Built 2026-12-03 (`services/worker/src/hypermind_worker/github.py`): repo facts become one `body`
+  chunk, README sections become `doc_section` chunks (badges, images and HTML tags removed). No
+  README gives `partial`. 404 is permanent; rate limit and 5xx retry. `GITHUB_TOKEN` is optional (D15).
 
 ### 4.9 `document` (PDF)
 - `pypdf` text per page → chunks; pages with no text layer → render to image → OCR

@@ -23,7 +23,7 @@ from hypermind_worker.extract import (
     split_paragraphs,
     split_sections,
 )
-from hypermind_worker import media, storage
+from hypermind_worker import github, media, storage
 from hypermind_worker.links import FetchError, classify_url, fetch, normalize_url, url_hash
 
 log = logging.getLogger("hypermind.jobs")
@@ -79,6 +79,8 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     if item_type in MEDIA_TYPES or (item_type == "social_post" and host == "instagram.com"):
         # Instagram /p/ posts become reels when the post is a video (05 section 3, stage 1).
         return extract_media(norm, "reel" if item_type == "social_post" else item_type), norm
+    if item_type == "repo":
+        return github.extract_repo(norm), norm
     if item_type is not None and item_type not in WEB_TYPES:
         raise UnsupportedType(f"Links of type '{item_type}' are not processed yet")
     res = fetch(norm)
