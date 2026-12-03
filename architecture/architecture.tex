@@ -1,0 +1,336 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}[\vspace{-0.4em}\rule{\linewidth}{0.4pt}]
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,breaklines=true,
+  frame=single,framerule=0.3pt,rulecolor=\color{black!40},xleftmargin=2pt,xrightmargin=2pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\verify}{\textsc{[verify]}}
+\newcommand{\open}{\textsc{[open]}}
+
+\title{\textbf{HyperMind}\\[4pt]\large System Architecture}
+\author{HyperMind team (4 members)}
+\date{3 December 2026 --- documentation phase}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document summarises the architecture of HyperMind, a shared team memory. Native iOS
+and Android apps and a web app capture links, screenshots, PDFs and skill files. A Python
+worker extracts their content and computes embeddings stored in Neon Postgres with
+pgvector. A Rust API serves the apps, live updates and an MCP server that lets AI coding
+tools (OpenCode, Kiro) retrieve the team's knowledge before writing code. Detailed
+specifications are in the Markdown files of this folder (01--04, 10--12) and in
+\texttt{../docs/}. Items marked \verify{} come from public documentation or search and are
+not yet tested; items marked \open{} are undecided. Both are tracked in
+\texttt{docs/15-open-decisions.md}.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{System overview}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  node distance=0.6cm and 0.5cm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=1.1cm, inner sep=4pt},
+  client/.style={box, minimum width=2.9cm},
+  svc/.style={box, minimum width=6.2cm},
+  arr/.style={-{Stealth[length=2mm]}, thin},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}
+]
+\node[client] (ios) {\textbf{iOS app}\\SwiftUI\\+ Share Extension};
+\node[client, right=of ios] (and) {\textbf{Android app}\\Kotlin + Compose\\+ share intent};
+\node[client, right=of and] (web) {\textbf{Web app}\\React + Vite\\+ deck.gl map};
+\node[client, right=0.9cm of web] (ai) {\textbf{OpenCode / Kiro}\\developer laptop};
+
+\node[svc, below=1.5cm of and, xshift=1.7cm, minimum width=9.5cm] (api)
+  {\textbf{Rust API} (Axum)\\\texttt{/v1} REST $\cdot$ \texttt{/v1/events} SSE $\cdot$ \texttt{/mcp} (rmcp)\\auth (Neon Auth JWT, MCP tokens) $\cdot$ team checks $\cdot$ search};
+
+\node[box, below=1.6cm of api, xshift=-3.6cm, minimum width=4.4cm] (neon)
+  {\textbf{Neon}\\Postgres + pgvector\\Neon Auth $\cdot$ object storage};
+\node[box, below=1.6cm of api, xshift=3.4cm, minimum width=5.0cm] (wrk)
+  {\textbf{Python worker}\\classify $\to$ extract $\to$ embed $\to$ store\\map job (UMAP + HDBSCAN)\\internal \texttt{/internal/embed}};
+
+\draw[arr] (ios.south) -- ++(0,-0.5) -| ($(api.north)+(-3.2,0)$);
+\draw[arr] (and.south) -- ($(api.north)+(-1.7,0)$);
+\draw[arr] (web.south) -- ++(0,-0.5) -| ($(api.north)+(0.6,0)$);
+\draw[arr] (ai.south) -- ++(0,-0.5) -| ($(api.north)+(3.6,0)$)
+  node[lbl, pos=0.25, above] {MCP (HTTP)};
+\node[lbl, anchor=east] at ($(api.north west)+(-0.1,0.45)$) {HTTPS JSON + SSE, Bearer JWT};
+
+\draw[arr] ($(api.south)+(-3.6,0)$) -- node[lbl,left] {SQL} (neon.north);
+\draw[arr] ($(api.south)+(3.4,0)$) -- node[lbl,right] {embed queries} (wrk.north);
+\draw[arr] (wrk.west) -- node[lbl,above] {SQL, files} (neon.east);
+\end{tikzpicture}
+\caption{Components and their connections. Clients only talk to the Rust API; only the
+API and the worker hold database credentials.}
+\end{figure}
+
+\subsection*{Responsibilities}
+
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+\textbf{Component} & \textbf{Does} & \textbf{Does not} \\
+\midrule
+iOS / Android apps & Sign in, share-sheet capture, library, item page, search, collections & Access the database; process content \\
+Web app & Same as apps plus paste/upload, full map visualiser, MCP token management & Same \\
+Rust API & Authentication, team isolation, item creation, library, search, map data, SSE, MCP & Download, transcribe or embed content \\
+Python worker & Job loop, classification, extraction, chunking, embeddings, map layout, query embeddings & Serve public traffic \\
+Neon & Relational data, vectors, full-text index, user accounts, files & Business logic \\
+\bottomrule
+\end{tabularx}
+
+\section{Main flows}
+
+\subsection{Saving an item}
+\begin{enumerate}
+\item The user shares a link, text, image, PDF or \texttt{.md} file to HyperMind.
+\item Files are uploaded first (\texttt{POST /v1/uploads} returns a pre-signed URL \verify).
+\item The client calls \texttt{POST /v1/items}. The API normalises the URL, rejects
+duplicates within the team (\texttt{409}), inserts the item with
+\texttt{status = queued} and returns \texttt{202}.
+\item The worker claims the job (\texttt{FOR UPDATE SKIP LOCKED}), classifies it, extracts
+content, chunks it, computes embeddings and stores the results.
+\item The item becomes \texttt{ready} (or \texttt{failed}) with an extraction status of
+\texttt{full}, \texttt{partial} or \texttt{failed}. An \texttt{events} row is written; the
+API relays it to all team members over SSE.
+\end{enumerate}
+
+\subsection{Searching}
+The API asks the worker to embed the query (so the same models are always used), then
+runs one SQL query that combines vector similarity and full-text rank with Reciprocal
+Rank Fusion, filtered by team and optional type, member and date. Image search uses the
+CLIP text vector against image embeddings and is merged with the same formula.
+
+\subsection{Grounding an AI coding tool}
+A rule file tells OpenCode or Kiro to call the MCP tool \texttt{ground(task)} before
+writing code. \texttt{ground} returns the best matching skill file, saved documentation
+sections and references, each with its source, plus an explicit list of what was not
+found. Every MCP call is logged.
+
+\subsection{Refreshing the map}
+The worker projects item vectors to 2D with UMAP, clusters them with HDBSCAN, names
+clusters from their keywords (or with an LLM if one is configured \open), and stores
+coordinates. New items are placed near their nearest neighbours until the next full run.
+
+\section{Technology stack}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Area} & \textbf{Choice} \\
+\midrule
+iOS & Swift, SwiftUI, Share Extension, App Group, Keychain sharing \\
+Android & Kotlin, Jetpack Compose, \texttt{ACTION\_SEND} share target, WorkManager \\
+Web & React, Vite, TypeScript, Tailwind, TanStack Query, deck.gl \\
+API & Rust, Axum, sqlx, pgvector crate, jsonwebtoken, \texttt{rmcp} (official MCP SDK, Tier 3 \verify) \\
+Worker & Python, uv, httpx, trafilatura, yt-dlp, ffmpeg, faster-whisper, OCR \open, pypdf, fastembed, umap-learn, HDBSCAN \\
+Embeddings & Text: \texttt{BAAI/bge-small-en-v1.5}, 384 dimensions \verify; images: CLIP ViT-B/32, 512 dimensions \verify \\
+Database & Neon Postgres + pgvector (HNSW indexes), Neon Auth, Neon object storage \verify \\
+Live updates & Server-Sent Events from the API, backed by an \texttt{events} table \\
+Build & Bazel with Bzlmod; macOS (iOS) and Linux / WSL2 (everything else) \\
+AI tools & OpenCode and Kiro via remote MCP \\
+LLM features & Summaries, cards, image descriptions, cluster names --- provider \open; all optional \\
+\bottomrule
+\end{tabularx}
+
+\section{Data model}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Table} & \textbf{Purpose} \\
+\midrule
+\texttt{teams}, \texttt{members}, \texttt{invites} & Teams and membership (user ids from Neon Auth) \\
+\texttt{items} & One row per saved thing: source, type, status, extraction status, metadata, summary, card, item vector (384), map coordinates, cluster \\
+\texttt{chunks} & Searchable text pieces with kind, heading, timestamps, vector (384) and generated full-text column \\
+\texttt{images} & Originals, video frames and thumbnails with OCR text, optional description and CLIP vector (512) \\
+\texttt{uploads} & Files waiting to become items \\
+\texttt{collections}, \texttt{collection\_items} & Team-curated groups \\
+\texttt{clusters}, \texttt{map\_runs} & Map groups and the parameters of each run \\
+\texttt{events} & Worker-to-API notifications, replayable by clients \\
+\texttt{api\_tokens} & Hashed personal tokens for MCP access \\
+\bottomrule
+\end{tabularx}
+
+Item types: \texttt{reel}, \texttt{video}, \texttt{social\_post}, \texttt{article},
+\texttt{docs}, \texttt{skill}, \texttt{ui\_reference}, \texttt{repo}, \texttt{document},
+\texttt{page}, \texttt{unknown}. Statuses: \texttt{queued} $\to$ \texttt{processing}
+$\to$ \texttt{ready} / \texttt{failed}. The full DDL, the hybrid search query and the
+job-claim query are in \texttt{03-data-model.md}.
+
+\section{Ingestion}
+
+Classification runs cheapest first and stops at the first confident answer:
+(0) upload content type; (1) URL patterns, e.g.\ \texttt{instagram.com/reel/} $\to$ reel,
+\texttt{github.com/owner/repo} $\to$ repo, docs hosts $\to$ docs; (2) fetch and inspect
+\texttt{Content-Type}, OpenGraph and JSON-LD, and main-text length; (3) optional LLM label.
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Type} & \textbf{Extraction} \\
+\midrule
+Article & Main text with trafilatura; metadata from OpenGraph/JSON-LD \\
+Docs & Text split by headings with code blocks kept; ``saved on'' date shown to agents \\
+Skill & Full markdown, split by headings; whole file returned by \texttt{find\_skill} \\
+Reel & yt-dlp (Instagram needs logged-in cookies \verify), caption, Whisper transcript with timestamps, frames, OCR, CLIP \\
+Video & Subtitles first, Whisper as fallback \\
+Social post & Text shared by the phone, OpenGraph, Threads oEmbed \verify, screenshots; usually \texttt{partial} because platforms restrict access \\
+UI reference & Thumbnail, OCR, CLIP, optional AI description \\
+Repo, PDF, page & GitHub README; PDF text per page with OCR fallback; generic main text \\
+\bottomrule
+\end{tabularx}
+
+Every item also gets a metadata chunk (title, domain, author, tags, note) so it remains
+findable when extraction is partial. Details: \texttt{docs/05-ingestion.md}.
+
+\section{API surface}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Group} & \textbf{Endpoints} \\
+\midrule
+Account and team & \texttt{GET /v1/me}, \texttt{POST /v1/teams}, invites, members \\
+Items & \texttt{POST/GET /v1/items}, \texttt{GET/PATCH/DELETE /v1/items/\{id\}}, retry, similar \\
+Uploads & \texttt{POST /v1/uploads}, \texttt{POST /v1/uploads/\{id\}/complete} \\
+Search & \texttt{GET /v1/search} (modes \texttt{all}, \texttt{text}, \texttt{image}) \\
+Map & \texttt{GET /v1/map}, \texttt{POST /v1/map/refresh} \\
+Live & \texttt{GET /v1/events} (SSE: \texttt{item.created}, \texttt{item.updated}, \texttt{item.deleted}, \texttt{map.updated}) \\
+Tokens and MCP & \texttt{/v1/tokens}, \texttt{/mcp} \\
+Internal & \texttt{POST /internal/embed} (worker, private network) \\
+\bottomrule
+\end{tabularx}
+
+The machine-readable contract is \texttt{api/openapi.yaml}; it is the source of truth for
+the Swift, Kotlin and TypeScript clients. Details: \texttt{04-api-spec.md}.
+
+\section{MCP tools for AI coding agents}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Tool} & \textbf{Returns} \\
+\midrule
+\texttt{ground(task)} & Skill to follow, saved documentation, references, ``Nothing found for'' list, sources --- called first \\
+\texttt{find\_skill} & Full text of the best matching skill file(s) \\
+\texttt{find\_docs} & Documentation sections with heading path, code and source URL \\
+\texttt{find\_references} & UI references, reels and posts with descriptions, OCR text, images, timestamps \\
+\texttt{search}, \texttt{get\_item} & General search; full item detail \\
+\texttt{save} & Save a URL or text (agent must ask the user first) \\
+\bottomrule
+\end{tabularx}
+
+Configuration:
+\begin{itemize}
+\item OpenCode: remote server in \texttt{opencode.json} with an Authorization header
+(V1/V2 config shape \verify); rules in \texttt{AGENTS.md} \verify.
+\item Kiro: \texttt{.kiro/settings/mcp.json} and a steering file
+\texttt{.kiro/steering/hypermind.md}.
+\end{itemize}
+
+\section{Map visualiser}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Step} & \textbf{Method (starting parameters, to be tuned \open)} \\
+\midrule
+Input & Item vector of the ``map document'' (title, summary, note, start of text or OCR) \\
+Reduce & UMAP to 2D, cosine, \texttt{n\_neighbors=15}, \texttt{min\_dist=0.1}, fixed seed \\
+Cluster & HDBSCAN on a 5--10-dimensional UMAP projection \\
+Name & c-TF-IDF keywords; optional LLM label \\
+Stability & New items placed at the mean of 5 nearest mapped items; full rerun after +20\,\% items or on request \\
+Display & deck.gl scatter + labels on the web; simplified canvas on mobile if time allows \\
+\bottomrule
+\end{tabularx}
+
+Open issue: screenshots without any text have an almost empty map document; they are
+shown in a separate ``visual only'' group laid out by CLIP vectors unless testing shows a
+better option.
+
+\section{Security}
+
+\begin{itemize}
+\item Apps authenticate with Neon Auth JWTs verified by the API (JWKS, issuer, audience
+\verify). The sign-in flow for native apps is not yet confirmed \verify; a fallback using
+a one-time code from the web app is documented.
+\item AI tools authenticate with personal \texttt{hm\_} tokens, stored only as SHA-256
+hashes and revocable.
+\item Every request is checked against team membership; every query filters by team.
+\item Files are served through short-lived signed URLs.
+\item Saved web content is untrusted when passed to AI tools: MCP output labels it as
+reference material; only team-saved skills are treated as instructions.
+\item The worker refuses to fetch private IP ranges (server-side request forgery
+protection).
+\end{itemize}
+
+\section{Repository and build}
+
+\begin{lstlisting}
+HyperMind/
+  MODULE.bazel  .bazelversion  .bazelrc  AGENTS.md
+  api/openapi.yaml          db/migrations/
+  apps/ios/  apps/android/  apps/web/
+  services/api/ (Rust)      services/worker/ (Python)
+  problem-statement/  architecture/  docs/  research/
+\end{lstlisting}
+
+Rulesets: \texttt{rules\_apple}, \texttt{rules\_swift}, \texttt{apple\_support},
+\texttt{rules\_xcodeproj}, \texttt{rules\_android}, \texttt{rules\_kotlin},
+\texttt{rules\_jvm\_external}, \texttt{aspect\_rules\_js}, \texttt{aspect\_rules\_ts},
+\texttt{rules\_rust}, \texttt{rules\_python}. Versions are pinned from the Bazel Central
+Registry at setup and recorded in ADR~0004. iOS builds only on the team's M5 MacBook;
+other targets build on macOS or Linux (Windows members use WSL2). If Bazel blocks a member
+for more than 60 minutes, that member continues with the platform's native tool for the
+hackathon.
+
+\section{Architecture decisions}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{ADR} & \textbf{Decision} \\
+\midrule
+0001 & Native iOS and Android apps plus a web app \\
+0002 & Neon (Postgres + pgvector) as the only database \\
+0003 & Rust API and Python worker; only Python computes embeddings \\
+0004 & Bazel with Bzlmod; native lock files remain the source of truth \\
+0005 & Postgres table as the job queue; events table for live updates \\
+0006 & MCP server inside the Rust API with a primary \texttt{ground} tool \\
+\bottomrule
+\end{tabularx}
+
+\section{Non-functional targets}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Property} & \textbf{Target (hackathon scale)} \\
+\midrule
+Scale & 4 users, up to about 5,000 items \\
+Save request & API responds in under 500\,ms \\
+Article ready & Under 15\,s \\
+60-second reel ready & Under 90\,s on CPU \verify \\
+Search & Under 800\,ms including query embedding \\
+Map refresh & Under 30\,s for 5,000 items \verify \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

@@ -1,0 +1,68 @@
+# 15 — Open Decisions and Facts to Verify
+
+Nothing in this list has been assumed in the other documents. Update each row with the
+result and the date when resolved.
+
+## 1. Decisions the team must make
+
+| # | Decision | Options | Needed by | Owner | Result |
+|---|----------|---------|-----------|-------|--------|
+| D1 | LLM provider for summaries, cards, image descriptions, cluster names, classification fallback | OpenAI / Anthropic / Google / none (all LLM features off) | Hour 0 | Team | |
+| D2 | Demo hosting for Rust API + worker | A cloud host (e.g. Railway, Render, Fly.io) or a laptop + tunnel (e.g. Cloudflare Tunnel) | Hour 3 | C | |
+| D3 | Instagram account whose cookies the worker uses | A team member's account / a dedicated test account / skip Instagram downloads | Hour 0 | Team | |
+| D4 | Apple developer account type for iOS signing (App Groups, device install) | Free personal team / paid program | Hour 0 | A | |
+| D5 | iOS minimum version; Android min/target SDK | — | Hour 1 | A, B | |
+| D6 | Android HTTP stack | OkHttp + kotlinx.serialization / Retrofit | Hour 1 | B | |
+| D7 | OCR engine | RapidOCR / Tesseract (test both on 10 screenshots) | Hour 3 | D | |
+| D8 | Whisper model size | `tiny` / `base` / `small` (measure speed vs quality on demo host) | Hour 3 | D | |
+| D9 | OpenAPI: generated from Rust (`utoipa`) or hand-written | — | Hour 0 | C | |
+| D10 | Skill detection rule | Define from the team's real skill files (`ponytail.md`, `hairlineskill.md`) | Hour 1 | D | |
+| D11 | Map image-only items | Option A (separate visual group) / B (CLIP for all) | Hour 9 | D | |
+| D12 | Map thresholds | First run after N items (default 20); full rerun at +20 % | Hour 9 | D | |
+| D13 | Upload size limit and accepted types | default 25 MB; list in 04 §3.3 | Hour 1 | C | |
+| D14 | Signed URL expiry | default 15 min | Hour 3 | C | |
+| D15 | GitHub token for repo extraction | yes / no (low unauthenticated limits) | Hour 3 | D | |
+| D16 | Row-level security in Postgres as extra protection | yes / no | Hour 3 | C | |
+| D17 | Python version and worker host platform | — | Hour 0 | D | |
+| D18 | Team member names → roles A–D | — | Hour 0 | Team | |
+| D19 | Hackathon rules on scraping third-party platforms | Read the rules | Hour 0 | Team | |
+
+## 2. Facts to verify hands-on (from documentation or search, not yet tested)
+
+| # | Fact | Source type | Test | Result |
+|---|------|-------------|------|--------|
+| V1 | Neon supports `pgvector` with HNSW indexes on the team's project | Neon docs | `CREATE EXTENSION vector;` + create HNSW index | |
+| V2 | Neon Auth (managed Better Auth) is available on the team's plan, and its JWKS URL / issuer / audience for JWT verification | Neon docs, changelog | Sign in on web, verify JWT in Rust | |
+| V3 | A workable sign-in flow for **native** iOS and Android apps with Neon Auth | Not found in research | Prototype in hour 1 | |
+| V4 | Neon object storage availability on the plan and support for pre-signed upload/download URLs | Neon changelog (5 GB on free plan was reported) | Upload + signed GET | |
+| V5 | Neon pooled connections and `LISTEN/NOTIFY` (docs avoid relying on it) | Not confirmed | Optional | |
+| V6 | `rmcp` server feature name, Streamable HTTP API, and its "Tier 3" maturity meaning | docs.rs, MCP SDK index | Minimal MCP server answering one tool from OpenCode | |
+| V7 | OpenCode config shape (V1 `mcp` vs V2 `mcp.servers`), env var syntax, `oauth: false` | OpenCode docs | Connect to a dummy MCP server | |
+| V8 | OpenCode reads `AGENTS.md` as rules | Not confirmed in research | Put a test rule, observe behaviour | |
+| V9 | Kiro remote MCP server fields (`url`, `headers`) and `${VAR}` substitution | Kiro docs | Connect to a dummy MCP server | |
+| V10 | `yt-dlp` downloads Instagram reels with a cookies file; required extra dependencies | yt-dlp issues, guides | 10 real reels | |
+| V11 | Reddit unauthenticated `.json` blocked (since May 2026); public API ends March 2027 | News/blog posts | Try one fetch from worker host | |
+| V12 | X post pages give no useful OpenGraph without JS; X API is pay-per-read | X docs, blogs | Try one fetch | |
+| V13 | Threads oEmbed works without an access token | Meta docs, WordPress ticket | Try one public post | |
+| V14 | fastembed provides `BAAI/bge-small-en-v1.5` and CLIP ViT-B/32 image + text models; exact model ids | fastembed docs | Load both, embed sample | |
+| V15 | Native wheels (onnxruntime, ctranslate2, numba) work under `rules_python` on the worker host | — | `bazel run //services/worker` on host | |
+| V16 | iOS Share Extension with App Group + Keychain sharing builds under `rules_apple` | No current example found | Build + share on device | |
+| V17 | `rules_kotlin` Compose example builds with pinned versions; `bazel mobile-install` works | rules_kotlin docs | Build example | |
+| V18 | `rules_js` Vite example (`examples/vite6`) builds with pinned versions | rules_js repo | Build example | |
+| V19 | Share Extension memory limit | Apple docs | Share 5 large photos | |
+| V20 | pgvector HNSW + `WHERE` filter returns enough rows at our scale; `hnsw.ef_search` tuning on Neon | pgvector docs | Search with type filter | |
+| V21 | Transcription time of a 60 s reel on the demo host | — | Measure | |
+| V22 | UMAP time for 5,000 items on the demo host | — | Measure with synthetic vectors | |
+
+## 3. Resolved
+
+| # | Decision | Result | Date |
+|---|----------|--------|------|
+| R1 | Project name | HyperMind | 2026-12-03 |
+| R2 | Clients | Native iOS (Swift/SwiftUI), native Android (Kotlin/Compose), web (React/Vite/TS) | 2026-12-03 |
+| R3 | Backend languages | Rust API, Python worker | 2026-12-03 |
+| R4 | Database | Neon | 2026-12-03 |
+| R5 | Build system | Bazel (team has Bazel experience) | 2026-12-03 |
+| R6 | iOS build machine | M5 MacBook | 2026-12-03 |
+| R7 | AI coding tools to support | OpenCode, Kiro | 2026-12-03 |
+| R8 | Team size | 4 | 2026-12-03 |

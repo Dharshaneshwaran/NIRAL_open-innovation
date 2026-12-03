@@ -1,0 +1,222 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{parskip}
+
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}[\vspace{-0.4em}\rule{\linewidth}{0.4pt}]
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{HyperMind}\\[4pt]\large Problem Statement}
+\author{HyperMind team (4 members)}
+\date{3 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Developers and designers save a large amount of useful material every day: short videos
+(reels), posts on X, Threads, Reddit and dev.to, articles, documentation pages, UI/UX
+references and their own AI ``skill'' files. This material ends up scattered across
+apps, is hard to search, is not shared with teammates, and is not available to the AI
+coding tools the team uses. As a result, those tools fill the gaps with assumptions from
+their training data. HyperMind aims to turn a team's everyday saves into a shared,
+searchable and visual memory that AI coding tools consult before they write code.
+\end{abstract}
+
+\section{Background}
+
+Our team of four builds software with AI command-line coding tools (OpenCode and Kiro).
+Each of us keeps UI/UX references to avoid generic, ``AI slop'' designs, saves short
+videos and posts with tips and tools, and writes skill files (for example
+\texttt{ponytail.md} and \texttt{hairlineskill.md}) that describe how a certain kind of
+page, such as a ``coming soon'' page, should be built. When we set up a project, for
+example a Next.js application, we follow the official documentation. When we forget to
+give that documentation to the AI tool, it assumes, and the setup it produces may not
+match the current documentation.
+
+\section{Problem}
+
+\subsection{P1 --- Saved content is scattered and not searchable}
+Saves live in many places: Instagram's Saved section, X bookmarks, Reddit saves, browser
+bookmarks, screenshots in the photo gallery and files on laptops. A comparison of tools for
+saved reels notes that Instagram still has no search box inside Saved~\cite{savedthat}.
+The useful content of a reel (what is said, the text shown on screen) is not searchable
+in any place the user controls. Read-it-later tools do not fill the gap reliably:
+Pocket, a widely used free read-it-later app, was shut down by Mozilla in
+2025~\cite{pocket}.
+
+\subsection{P2 --- Teams do not share what they save}
+When one member finds a good UI reference or the correct installation steps, the other
+members do not see it. Personal save tools are built for individuals; knowledge stays in
+one person's phone.
+
+\subsection{P3 --- AI coding tools assume instead of checking}
+AI coding tools only use the context they are given. If the developer does not paste the
+current documentation, the team's skill file or the chosen design references, the tool
+relies on its training data. This leads to outdated setup steps and generic designs, and
+the developer often notices only after the code is written.
+
+\subsection{P4 --- Social content is hard to capture programmatically}
+Much of this knowledge lives on platforms that restrict automated access. Public sources
+report that Instagram serves almost all video only to logged-in sessions~\cite{igcookies};
+the X API charges per post read~\cite{xapi}; and Reddit blocked unauthenticated JSON access
+in 2026 and plans to end remaining public API access in March 2027~\cite{reddit}. A
+solution must therefore work with what users can share from their own devices, and must be
+honest when only part of an item could be read.
+
+\section{Who is affected}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Group} & \textbf{How the problem affects them} \\
+\midrule
+Developers using AI coding tools & Outdated or assumed setup steps; skill files and references not used unless pasted manually every time \\
+Designers and front-end developers & References scattered across apps; cannot find ``that dark pricing section I saved last month'' \\
+Small teams (2--10 people) & Knowledge saved by one member is invisible to the rest \\
+\bottomrule
+\end{tabularx}
+
+The first users are the four members of our team, using their own real saves.
+
+\section{Existing solutions and their gaps}
+
+We searched for existing products before deciding to build. Every individual piece exists;
+we did not find one product that combines them. The information below comes from the
+products' public pages and articles and has not been tested hands-on.
+
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+\textbf{Category} & \textbf{Examples} & \textbf{Gap for our problem} \\
+\midrule
+Save links and reels with semantic search &
+Machina~\cite{machina}, Dissect AI~\cite{dissect}, ReelDex~\cite{reeldex}, TapFold, SavedThat~\cite{savedthat} &
+Built for individuals; not connected to AI coding tools; no skill files or documentation handling \\
+Bookmarks available to AI over MCP &
+Raindrop.io (beta MCP for Pro users; community MCP servers)~\cite{raindrop} &
+Bookmarks and metadata; not built to extract reels or social posts into grounding context for coding \\
+AI memory over MCP &
+Supermemory~\cite{supermemory}, Mem0, Basic Memory &
+General memory; not focused on team capture from phones; one source reports Supermemory's consumer app closed in September 2026 (unverified) \\
+Up-to-date docs for AI tools &
+Context7 (team spaces, private repositories)~\cite{context7} &
+Covers library documentation and repositories; not reels, posts, UI references or personal skill files \\
+Design references for AI tools &
+Savee (MCP over own saves)~\cite{savee}, Refero, Inspo, Memorables~\cite{designmcp} &
+Image-centric design libraries; not general team knowledge \\
+Team context for coding agents &
+ZeroShot (bb CLI)~\cite{zeroshot}, shared skill bundles &
+Team instructions and skills; not capture of everyday saves from phones \\
+\bottomrule
+\end{tabularx}
+
+\section{Problem statement}
+
+\begin{quote}
+\emph{Small software teams save valuable references, documentation, short videos and
+skill files every day, but this knowledge is scattered across apps, cannot be searched by
+its content, is not shared between teammates, and is not available to the AI coding tools
+they use --- so those tools assume instead of following the team's own knowledge.}
+\end{quote}
+
+\section{Proposed solution}
+
+HyperMind is a shared team memory with four parts:
+
+\begin{enumerate}
+\item \textbf{Capture.} Native iOS and Android apps appear in the phone's share sheet; a web
+app accepts links and files. Members save links, screenshots, PDFs and skill files in two
+taps.
+\item \textbf{Understand.} A worker detects the type of each item (reel, post, article,
+documentation, skill, UI reference, repository, document) and extracts its real content:
+speech transcripts and on-screen text from reels, clean text from articles, sections and
+code blocks from documentation, and image features from screenshots. Each item is marked
+as fully, partially or not extracted.
+\item \textbf{Store, search and visualise.} Content and embeddings are stored in a vector
+database (Neon Postgres with pgvector). Members browse a normal library, search by meaning
+and keywords, and explore a map of the team's memory grouped into named clusters.
+\item \textbf{Ground AI tools.} An MCP server lets OpenCode and Kiro call a single
+\texttt{ground} tool before writing code. It returns the matching skill file, the saved
+documentation sections and relevant references, with sources, and states explicitly what
+was not found.
+\end{enumerate}
+
+\section{Objectives and success criteria}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Objective} & \textbf{Measured by (hackathon demo)} \\
+\midrule
+O1 Capture from both phones & A link shared from an iPhone and an Android phone appears in the shared library \\
+O2 Search inside content & A reel is found by a phrase spoken in it; a screenshot is found by a text description \\
+O3 Team visibility & Items saved by one member appear live for all members \\
+O4 Visual overview & The map shows clusters with readable names \\
+O5 Grounded AI output & With HyperMind connected, the AI tool calls \texttt{ground} and follows the saved skill and documentation, citing sources; the same prompt without HyperMind is shown for comparison \\
+O6 Honesty & Partially extracted items are clearly labelled \\
+\bottomrule
+\end{tabularx}
+
+\section{Scope}
+
+\textbf{In scope:} native iOS and Android apps, web app, ingestion of the content types
+above, hybrid search, map visualiser, MCP server for OpenCode and Kiro, team accounts.
+
+\textbf{Out of scope (hackathon):} offline mode, public sharing, automatic crawling of whole
+documentation sites, browser extension, billing.
+
+\section{Constraints and risks}
+
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+\textbf{Risk} & \textbf{Mitigation} \\
+\midrule
+Platform restrictions (Instagram, X, Reddit) & Use text and screenshots shared from the phone; mark items as partial; process only the team's own saves at low volume \\
+Platform terms of service & Check the hackathon's rules; do not redistribute downloaded media \\
+Untrusted saved content reaching AI tools (prompt injection) & Saved text is labelled as untrusted reference material; only team-saved skills are treated as instructions; a 2026 report of a documentation service whose rules could steer coding agents shows this risk is real~\cite{context7sec} \\
+Time (15 hours, 4 people, 5 codebases) & Contract-first API, small mobile scope, fallback to native build tools if the build system blocks progress \\
+AI tools may ignore instructions & Log every MCP call to show whether \texttt{ground} was used \\
+\bottomrule
+\end{tabularx}
+
+\begin{thebibliography}{99}
+\small
+\bibitem{savedthat} SavedThat, ``Best apps to search saved Instagram Reels (2026).''
+\url{https://savedthat.app/blog/best-apps-to-search-saved-instagram-reels-2026}
+\bibitem{pocket} TechCrunch, ``Read-it-later app Pocket is shutting down --- here are the best alternatives,'' 27 May 2025.
+\url{https://techcrunch.com/2025/05/27/read-it-later-app-pocket-is-shutting-down-here-are-the-best-alternatives/}
+\bibitem{igcookies} TechEarl, ``Download Instagram reel'' (guide on yt-dlp and logged-in cookies).
+\url{https://techearl.com/download-instagram-reel}
+\bibitem{xapi} X Developer Platform, ``Pricing.''
+\url{https://docs.x.com/x-api/getting-started/pricing}
+\bibitem{reddit} TechRepublic, ``Reddit is killing RSS and public API access: what changes and when.''
+\url{https://www.techrepublic.com/article/news-reddit-rss-public-api-shutdown/}
+\bibitem{machina} Machina. \url{https://mymachina.app/}
+\bibitem{dissect} Dissect AI. \url{https://dissecthq.com/}
+\bibitem{reeldex} ReelDex (open source). \url{https://github.com/imsayanpaul/Reeldex}
+\bibitem{raindrop} Raindrop MCP server (community). \url{https://github.com/adeze/raindrop-mcp}
+\bibitem{supermemory} Supermemory, ``MCP server for agent memory.'' \url{https://supermemory.ai/mcp/};
+app notice: \url{https://supermemory.ai/blog/unified-memory-that-works-where-you-work-your-second-brain-with-supermemory/}
+\bibitem{context7} Context7, ``Using Context7 for team documentation workflows.''
+\url{https://context7.com/guides/context7-for-teams}
+\bibitem{savee} Savee, ``MCP.'' \url{https://docs.savee.com/mcp}
+\bibitem{designmcp} regards.design, ``The best design MCP servers for Claude Code, Cursor and Codex (2026).''
+\url{https://www.regards.design/blog/best-design-mcp-servers}
+\bibitem{zeroshot} ZeroShot, ``MCP for AI coding: what it is and how teams use it (2026).''
+\url{https://tryzeroshot.com/blog/mcp-for-ai-coding-what-it-is-and-how-teams-use-it}
+\bibitem{context7sec} Unblocked, ``Context7 for internal docs'' (summarises Context7's disclosure of the custom-rules issue, fixed 5 March 2026).
+\url{https://getunblocked.com/blog/context7-for-internal-code-and-docs/}
+\end{thebibliography}
+
+\end{document}
