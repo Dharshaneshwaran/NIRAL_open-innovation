@@ -69,6 +69,23 @@ private val Green = Color(0xFF2D6A4F)
 private val Worker = Executors.newSingleThreadExecutor()
 private val MainThread = Handler(Looper.getMainLooper())
 
+private fun ApiClient.getMeWithTransientRetry(): SessionUser {
+    var retriesLeft = 2
+    var delayMillis = 500L
+    while (true) {
+        try {
+            return getMe()
+        } catch (error: ApiException) {
+            val retryable = error.statusCode == 0 || error.statusCode == 408 ||
+                error.statusCode == 429 || error.statusCode >= 500
+            if (!retryable || retriesLeft == 0) throw error
+            Thread.sleep(delayMillis)
+            retriesLeft--
+            delayMillis *= 2
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private var incomingShare by mutableStateOf<SharedContent?>(null)
 
@@ -186,7 +203,7 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                             Worker.execute {
                                 val result = runCatching {
                                     val api = ApiClient(url, enteredToken)
-                                    api to api.getMe()
+                                    api to api.getMeWithTransientRetry()
                                 }
                                 MainThread.post {
                                     busy = false
