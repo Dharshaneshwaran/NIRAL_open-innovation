@@ -11,7 +11,7 @@ result and the date when resolved.
 | D2 | Demo hosting for Rust API + worker | A cloud host (e.g. Railway, Render, Fly.io) or a laptop + tunnel (e.g. Cloudflare Tunnel) | Hour 3 | C | |
 | D3 | Instagram account whose cookies the worker uses | A team member's account / a dedicated test account / skip Instagram downloads | Hour 0 | Team | |
 | D4 | Apple developer account type for iOS signing (App Groups, device install) | Free personal team / paid program | Hour 0 | A | |
-| D5 | iOS minimum version; Android min/target SDK | — | Hour 1 | A, B | Android provisional 2026-12-03: compile/target 37 (AGP 9.5 max), minSdk 26 (placeholder, not researched). iOS open. |
+| D5 | iOS minimum version; Android min/target SDK | — | Hour 1 | A, B | Android decided 2026-12-03: compileSdk/targetSdk 37 (highest API AGP 9.5 supports). **minSdk 26**: Compose ui/foundation 1.13.1 and material3 1.5.0 (BOM 2026.12.00) declare minSdk 24 and activity-compose 1.13.0 declares 23 (read from the AAR manifests); API 26 adds `java.time` (Android reference "Added in API level 26") so no desugaring is needed; Android Studio distribution data: API 26+ = 99.1 % of devices, 24+ = 99.5 %. iOS open (role A). |
 | D6 | Android HTTP stack | OkHttp + kotlinx.serialization / Retrofit | Hour 1 | B | |
 | D7 | OCR engine | RapidOCR / Tesseract (test both on 10 screenshots) | Hour 3 | D | |
 | D8 | Whisper model size | `tiny` / `base` / `small` (measure speed vs quality on demo host) | Hour 3 | D | |
@@ -23,7 +23,7 @@ result and the date when resolved.
 | D14 | Signed URL expiry | default 15 min | Hour 3 | C | |
 | D15 | GitHub token for repo extraction | yes / no (low unauthenticated limits) | Hour 3 | D | |
 | D16 | Row-level security in Postgres as extra protection | yes / no | Hour 3 | C | |
-| D17 | Python version and worker host platform | — | Hour 0 | D | Python `>=3.11,<3.15` (onnxruntime 1.32.0 wheels: cp311-cp314). Setup PC uses 3.11.9; uv-managed 3.14 was blocked by Windows Application Control. Host platform open. |
+| D17 | Python version and worker host platform | — | Hour 0 | D | Decided 2026-12-03: **Python 3.11** (`.python-version`), `requires-python = ">=3.11,<3.15"`. All dependencies support it: onnxruntime 1.32.0 has cp311-cp314 wheels, uvicorn 0.55.0 needs >=3.11, fastembed 0.9.1 and qdrant-client 1.20.0 need >=3.10. 3.11 has security support until 2027-10-31 (endoflife.date). 3.14 also works on Linux/macOS hosts. Upgrade the setup PC from 3.11.9 to the latest 3.11.18 for security fixes. Host platform open. |
 | D18 | Team member names → roles A–D | — | Hour 0 | Team | |
 | D19 | Hackathon rules on scraping third-party platforms | Read the rules | Hour 0 | Team | |
 | D20 | How Bazel reads npm packages when the team uses bun (2026-12-03: `apps/web` has its own `bun.lock`; no Bazel target yet) | (a) `bun install --yarn` writes `yarn.lock` and `npm_translate_lock(yarn_lock=...)` reads it (untested); (b) add `pnpm-lock.yaml` only for Bazel, bun for everything else; (c) bun only for local dev, pnpm for the web app. `aspect_rules_js` 3.6.1 has no `bun.lock` support | Hour 1 | D | Open. Team chose bun for JS tooling (R9). |

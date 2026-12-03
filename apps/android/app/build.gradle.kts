@@ -9,7 +9,8 @@ android {
 
     defaultConfig {
         applicationId = "dev.hypermind.app"
-        // [OPEN D5] provisional minimum; confirm with role B (docs/15-open-decisions.md).
+        // D5 (docs/15-open-decisions.md): Compose 1.13 libraries need >= 24; 26 adds java.time
+        // without desugaring and covers 99.1 % of devices (Android Studio distribution data, 2026-12-03).
         minSdk = 26
         targetSdk = 37
         versionCode = 1
