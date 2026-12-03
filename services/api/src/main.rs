@@ -1,12 +1,43 @@
-//! HyperMind Rust API (docs/architecture/04-api-spec.md).
-//! Skeleton: only `GET /healthz` exists. Routes are added from `api/openapi.yaml`.
+//! HyperMind Rust API (docs/architecture/04-api-spec.md, api/openapi.yaml).
 
-use axum::{Router, routing::get};
-use std::net::SocketAddr;
+mod auth;
+mod error;
+mod items;
+mod search;
+mod urls;
+mod worker;
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use axum::{
+    Router,
+    extract::State,
+    http::StatusCode,
+    routing::{get, post},
+};
+use qdrant_client::Qdrant;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+use crate::{auth::DevAuth, worker::WorkerClient};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: sqlx::PgPool,
+    pub qdrant: Arc<Qdrant>,
+    pub worker: WorkerClient,
+    pub dev_auth: Option<DevAuth>,
+    pub members: Arc<auth::MemberCache>,
+}
 
 /// Builds the HTTP router. Kept separate from `main` so tests can call it directly.
-pub fn app() -> Router {
-    Router::new().route("/healthz", get(healthz))
+pub fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/v1/items", post(items::create_item))
+        .route("/v1/items/{id}", get(items::get_item))
+        .route("/v1/search", get(search::search))
+        .with_state(state)
 }
 
 /// `GET /healthz`: 200 `ok` while the process is up (04 section 3.10).
@@ -14,9 +45,48 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
+/// `GET /readyz`: 200 if Neon, Qdrant and the worker are reachable, else 503.
+async fn readyz(State(st): State<AppState>) -> StatusCode {
+    let db = sqlx::query("SELECT 1").execute(&st.db).await.is_ok();
+    let qd = st
+        .qdrant
+        .collection_exists(search::CHUNKS)
+        .await
+        .unwrap_or(false);
+    let wk = st.worker.healthy().await;
+    if db && qd && wk {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (see .env.example)"))
+}
+
+/// Neon connection string with `channel_binding` removed: sqlx does not support channel
+/// binding, and the parameter would otherwise be rejected. TLS stays required (`sslmode`).
+fn pg_options(url: &str) -> PgConnectOptions {
+    let mut u = url::Url::parse(url).expect("DATABASE_URL must be a URL");
+    let pairs: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| k != "channel_binding")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    u.query_pairs_mut().clear().extend_pairs(pairs);
+    u.as_str().parse().expect("DATABASE_URL")
+}
+
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt::init();
+    // RUST_LOG controls verbosity, e.g. RUST_LOG=info,hypermind_api=debug (default: info).
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
 
     // HYPERMIND_API_ADDR is optional; the default only listens on this machine.
     let addr: SocketAddr = std::env::var("HYPERMIND_API_ADDR")
@@ -24,12 +94,51 @@ async fn main() {
         .parse()
         .expect("HYPERMIND_API_ADDR must be host:port");
 
+    let dev_auth = if std::env::var("HYPERMIND_DEV_AUTH").as_deref() == Ok("1") {
+        assert!(
+            addr.ip().is_loopback(),
+            "HYPERMIND_DEV_AUTH=1 is only allowed when HYPERMIND_API_ADDR is a loopback address"
+        );
+        let token = env("HYPERMIND_DEV_TOKEN");
+        assert!(
+            token.len() >= 32,
+            "HYPERMIND_DEV_TOKEN must be at least 32 characters"
+        );
+        tracing::warn!("development auth is ON (loopback only); Neon Auth is not implemented yet");
+        Some(DevAuth {
+            token,
+            user_id: env("HYPERMIND_DEV_USER_ID"),
+        })
+    } else {
+        None
+    };
+
+    let db = PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(pg_options(&env("DATABASE_URL")))
+        .await
+        .expect("cannot connect to DATABASE_URL");
+    // The Rust client uses gRPC (port 6334); QDRANT_URL in .env is the REST URL (6333).
+    let qdrant_url = env("QDRANT_URL").replace(":6333", ":6334");
+    let qdrant = Qdrant::from_url(&qdrant_url)
+        .api_key(env("QDRANT_API_KEY"))
+        .build()
+        .expect("qdrant client");
+    let worker = WorkerClient::new(env("WORKER_URL"), env("INTERNAL_KEY"));
+
+    let state = AppState {
+        db,
+        qdrant: Arc::new(qdrant),
+        worker,
+        dev_auth,
+        members: Arc::default(),
+    };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("failed to bind HYPERMIND_API_ADDR");
     tracing::info!(%addr, "hypermind-api listening");
-
-    axum::serve(listener, app())
+    axum::serve(listener, app(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -40,27 +149,76 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{body::Body, http::Request, http::StatusCode};
+    use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    /// State whose database and services are never contacted by these tests.
+    fn offline_state() -> AppState {
+        let db = PgPoolOptions::new()
+            .connect_lazy("postgres://u:p@127.0.0.1:1/none")
+            .unwrap();
+        let qdrant = Qdrant::from_url("http://127.0.0.1:1").build().unwrap();
+        AppState {
+            db,
+            qdrant: Arc::new(qdrant),
+            worker: WorkerClient::new("http://127.0.0.1:1".into(), "k".into()),
+            dev_auth: Some(DevAuth {
+                token: "t".repeat(32),
+                user_id: "dev".into(),
+            }),
+            members: Arc::default(),
+        }
+    }
+
+    async fn call(req: Request<Body>) -> (StatusCode, String) {
+        let res = app(offline_state()).oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
     #[tokio::test]
     async fn healthz_returns_ok() {
-        let res = app()
-            .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body = res.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(&body[..], b"ok");
+        let (s, b) = call(Request::get("/healthz").body(Body::empty()).unwrap()).await;
+        assert_eq!((s, b.as_str()), (StatusCode::OK, "ok"));
     }
 
     #[tokio::test]
     async fn unknown_route_is_404() {
-        let res = app()
-            .oneshot(Request::get("/v1/items").body(Body::empty()).unwrap())
-            .await
+        let (s, _) = call(Request::get("/v1/nope").body(Body::empty()).unwrap()).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn search_without_token_is_401_with_error_shape() {
+        let (s, b) = call(Request::get("/v1/search?q=x").body(Body::empty()).unwrap()).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        assert!(b.contains(r#""code":"unauthenticated""#), "{b}");
+    }
+
+    #[tokio::test]
+    async fn wrong_token_is_401() {
+        let req = Request::get("/v1/search?q=x")
+            .header("authorization", "Bearer wrong")
+            .body(Body::empty())
             .unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(call(req).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn missing_team_header_is_400() {
+        let req = Request::get("/v1/search?q=x")
+            .header("authorization", format!("Bearer {}", "t".repeat(32)))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(req).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn strips_channel_binding_only() {
+        let o = pg_options("postgresql://u:p@h.example/db?sslmode=require&channel_binding=require");
+        assert_eq!(o.get_host(), "h.example");
+        assert_eq!(o.get_database(), Some("db"));
     }
 }

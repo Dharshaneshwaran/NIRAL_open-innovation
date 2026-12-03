@@ -18,9 +18,16 @@ not assume a method. If no workable native flow is found in hour 1, fallback: th
 issues its own short-lived JWT after verifying the user through the web sign-in (the web
 app shows a one-time code the phone enters).
 
+**Development login (2026-12-03, until V2):** the Rust API accepts one static bearer token
+(`HYPERMIND_DEV_TOKEN`, at least 32 characters, compared in constant time) mapped to
+`HYPERMIND_DEV_USER_ID`, only when `HYPERMIND_DEV_AUTH=1`. The API refuses to start with it unless it
+listens on a loopback address. It must be removed when Neon Auth JWT verification is added.
+
 ## 2. Authorisation
 
-- Every `/v1` request carries `X-Team-Id`; the API checks `members(team_id, user_id)`.
+- Every `/v1` request carries `X-Team-Id`; the API checks `members(team_id, user_id)`. A positive
+  result is cached in memory for 30 s (saves a database round trip per request), so a removed
+  member keeps access for at most 30 s. Negative results are not cached.
 - Every SQL query includes `team_id = $team` (enforced in the data-access layer; reviewed
   in code review). Optional defence in depth: Postgres row-level security with
   `SET LOCAL app.team_id` per transaction [OPEN].

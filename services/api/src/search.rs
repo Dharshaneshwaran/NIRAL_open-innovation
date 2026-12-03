@@ -1,0 +1,408 @@
+//! `GET /v1/search`: hybrid search in Qdrant, then load matches from Neon
+//! (docs/architecture/03-data-model.md section 5).
+
+use std::collections::HashMap;
+
+use axum::{
+    Json,
+    extract::{Query, State},
+};
+use chrono::DateTime;
+use qdrant_client::qdrant::{
+    Condition, Filter, Fusion, PayloadIncludeSelector, PrefetchQueryBuilder, Query as QQuery,
+    QueryPointsBuilder, Range, ScoredPoint, point_id::PointIdOptions,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    auth::TeamCtx,
+    error::ApiError,
+    items::{ItemSummary, load_summaries},
+};
+
+pub const CHUNKS: &str = "chunks_v1";
+pub const IMAGES: &str = "images_v1";
+const ITEM_TYPES: &[&str] = &[
+    "reel",
+    "video",
+    "social_post",
+    "article",
+    "docs",
+    "skill",
+    "ui_reference",
+    "repo",
+    "document",
+    "page",
+    "unknown",
+];
+const RRF_K: f64 = 60.0;
+const PREFETCH: u64 = 50;
+const MAX_Q: usize = 500;
+
+#[derive(Deserialize)]
+pub struct SearchParams {
+    q: String,
+    mode: Option<String>,
+    types: Option<String>,
+    saved_by: Option<String>,
+    since: Option<String>,
+    limit: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct Match {
+    kind: String,
+    snippet: String,
+    chunk_id: Option<i64>,
+    image_id: Option<Uuid>,
+    start_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct SearchResult {
+    item: ItemSummary,
+    score: f64,
+    #[serde(rename = "match")]
+    matched: Match,
+}
+
+#[derive(Serialize)]
+pub struct SearchResponse {
+    results: Vec<SearchResult>,
+}
+
+/// Best hit of one item in one result list.
+#[derive(Clone)]
+struct Hit {
+    item_id: Uuid,
+    chunk_id: Option<i64>,
+    image_id: Option<Uuid>,
+    kind: String,
+    start_ms: Option<i64>,
+}
+
+/// Every Qdrant query goes through this filter, which always contains the team (12 section 2).
+fn team_filter(team: Uuid, types: &[String], saved_by: Option<&str>, since: Option<i64>) -> Filter {
+    let mut must = vec![Condition::matches("team_id", team.to_string())];
+    if !types.is_empty() {
+        must.push(Condition::matches("item_type", types.to_vec()));
+    }
+    if let Some(u) = saved_by {
+        must.push(Condition::matches("saved_by", u.to_string()));
+    }
+    if let Some(ts) = since {
+        must.push(Condition::range(
+            "created_ts",
+            Range {
+                gte: Some(ts as f64),
+                ..Default::default()
+            },
+        ));
+    }
+    Filter::must(must)
+}
+
+fn payload_str(p: &ScoredPoint, key: &str) -> Option<String> {
+    p.payload
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+fn payload_int(p: &ScoredPoint, key: &str) -> Option<i64> {
+    p.payload.get(key).and_then(|v| v.as_integer())
+}
+
+/// First (best) hit per item, in score order.
+fn best_per_item(points: &[ScoredPoint], image: bool) -> Vec<(Hit, f64)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for p in points {
+        let Some(item_id) = payload_str(p, "item_id").and_then(|s| Uuid::parse_str(&s).ok()) else {
+            continue;
+        };
+        if !seen.insert(item_id) {
+            continue;
+        }
+        let id = p.id.as_ref().and_then(|i| i.point_id_options.clone());
+        let (chunk_id, image_id) = match id {
+            Some(PointIdOptions::Num(n)) if !image => (i64::try_from(n).ok(), None),
+            Some(PointIdOptions::Uuid(u)) if image => (None, Uuid::parse_str(&u).ok()),
+            _ => continue,
+        };
+        let kind = if image {
+            "image".to_string()
+        } else {
+            payload_str(p, "kind").unwrap_or_else(|| "body".into())
+        };
+        let start_ms = if image {
+            payload_int(p, "frame_ms")
+        } else {
+            payload_int(p, "start_ms")
+        };
+        out.push((
+            Hit {
+                item_id,
+                chunk_id,
+                image_id,
+                kind,
+                start_ms,
+            },
+            p.score as f64,
+        ));
+    }
+    out
+}
+
+/// Reciprocal Rank Fusion over per-item lists, k = 60 (same formula as Qdrant's RRF).
+fn fuse(lists: &[Vec<(Hit, f64)>]) -> Vec<(Hit, f64)> {
+    let mut scores: HashMap<Uuid, (Hit, f64)> = HashMap::new();
+    for list in lists {
+        for (rank, (hit, _)) in list.iter().enumerate() {
+            let add = 1.0 / (RRF_K + rank as f64 + 1.0);
+            scores
+                .entry(hit.item_id)
+                .and_modify(|e| e.1 += add)
+                .or_insert((hit.clone(), add));
+        }
+    }
+    let mut v: Vec<_> = scores.into_values().collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v
+}
+
+pub async fn search(
+    State(st): State<AppState>,
+    ctx: TeamCtx,
+    Query(p): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let q = p.q.trim();
+    if q.is_empty() || q.chars().count() > MAX_Q {
+        return Err(ApiError::invalid("q must be 1-500 characters"));
+    }
+    let mode = p.mode.as_deref().unwrap_or("all");
+    let (use_text, use_image) = match mode {
+        "all" => (true, true),
+        "text" => (true, false),
+        "image" => (false, true),
+        _ => return Err(ApiError::invalid("mode must be all, text or image")),
+    };
+    let limit = p.limit.unwrap_or(20);
+    if !(1..=50).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1-50"));
+    }
+    let types: Vec<String> = p
+        .types
+        .as_deref()
+        .map(|t| {
+            t.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if types.iter().any(|t| !ITEM_TYPES.contains(&t.as_str())) {
+        return Err(ApiError::invalid("unknown item type in types"));
+    }
+    let since = match p.since.as_deref() {
+        Some(s) => Some(
+            DateTime::parse_from_rfc3339(s)
+                .map_err(|_| ApiError::invalid("since must be an ISO 8601 timestamp"))?
+                .timestamp(),
+        ),
+        None => None,
+    };
+    let filter = team_filter(ctx.team_id, &types, p.saved_by.as_deref(), since);
+
+    let t0 = std::time::Instant::now();
+    let vectors = st
+        .worker
+        .embed_query(q, use_text, use_image)
+        .await
+        .map_err(ApiError::internal)?;
+    let t_embed = t0.elapsed();
+
+    // Text and image searches are independent: run them in parallel (each is a network round trip).
+    let text_query = async {
+        let Some(v) = vectors.text else {
+            return Ok::<_, ApiError>(None);
+        };
+        let res = st
+            .qdrant
+            .query(
+                QueryPointsBuilder::new(CHUNKS)
+                    .add_prefetch(
+                        PrefetchQueryBuilder::default()
+                            .query(v)
+                            .using("text")
+                            .filter(filter.clone())
+                            .limit(PREFETCH),
+                    )
+                    .add_prefetch(
+                        PrefetchQueryBuilder::default()
+                            .query(QQuery::new_text(q))
+                            .using("text")
+                            .filter(filter.clone())
+                            .limit(PREFETCH),
+                    )
+                    .query(Fusion::Rrf)
+                    .filter(filter.clone())
+                    .limit(100)
+                    .with_payload(PayloadIncludeSelector::from(vec![
+                        "item_id".to_string(),
+                        "kind".to_string(),
+                        "start_ms".to_string(),
+                    ])),
+            )
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(Some(best_per_item(&res.result, false)))
+    };
+    let image_query = async {
+        let Some(v) = vectors.image_text else {
+            return Ok::<_, ApiError>(None);
+        };
+        let res = st
+            .qdrant
+            .query(
+                QueryPointsBuilder::new(IMAGES)
+                    .query(v)
+                    .using("image")
+                    .filter(filter.clone())
+                    .limit(PREFETCH)
+                    .with_payload(PayloadIncludeSelector::from(vec![
+                        "item_id".to_string(),
+                        "frame_ms".to_string(),
+                    ])),
+            )
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(Some(best_per_item(&res.result, true)))
+    };
+    let (text_hits, image_hits) = tokio::try_join!(text_query, image_query)?;
+    let t_qdrant = t0.elapsed() - t_embed;
+    let mut lists: Vec<Vec<(Hit, f64)>> = [text_hits, image_hits]
+        .into_iter()
+        .flatten()
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lists.is_empty() {
+        return Ok(Json(SearchResponse { results: vec![] }));
+    }
+    let ranked: Vec<(Hit, f64)> = if lists.len() == 1 {
+        lists.pop().unwrap()
+    } else {
+        fuse(&lists)
+    };
+    let ranked: Vec<(Hit, f64)> = ranked.into_iter().take(limit as usize).collect();
+
+    // Load from Neon, again filtered by team (a Qdrant mistake cannot leak another team's rows).
+    let ids: Vec<Uuid> = ranked.iter().map(|(h, _)| h.item_id).collect();
+    let chunk_ids: Vec<i64> = ranked.iter().filter_map(|(h, _)| h.chunk_id).collect();
+    let image_ids: Vec<Uuid> = ranked.iter().filter_map(|(h, _)| h.image_id).collect();
+    let snippets_q = async {
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT id, left(content, 300) FROM chunks WHERE team_id = $1 AND id = ANY($2)",
+        )
+        .bind(ctx.team_id)
+        .bind(&chunk_ids)
+        .fetch_all(&st.db)
+        .await
+        .map_err(ApiError::from)
+    };
+    let images_q = async {
+        if image_ids.is_empty() {
+            return Ok(vec![]);
+        }
+        sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
+            "SELECT id, ocr_text, description FROM images WHERE team_id = $1 AND id = ANY($2)",
+        )
+        .bind(ctx.team_id)
+        .bind(&image_ids)
+        .fetch_all(&st.db)
+        .await
+        .map_err(ApiError::from)
+    };
+    // Load from Neon, again filtered by team (a Qdrant mistake cannot leak another team's rows).
+    let (summaries, snippets, images) = tokio::try_join!(
+        load_summaries(&st.db, ctx.team_id, &ids),
+        snippets_q,
+        images_q
+    )?;
+    tracing::debug!(
+        embed_ms = t_embed.as_millis() as u64,
+        qdrant_ms = t_qdrant.as_millis() as u64,
+        neon_ms = (t0.elapsed() - t_embed - t_qdrant).as_millis() as u64,
+        "search timing"
+    );
+    let mut summaries: HashMap<Uuid, ItemSummary> =
+        summaries.into_iter().map(|s| (s.id, s)).collect();
+    let snippets: HashMap<i64, String> = snippets.into_iter().collect();
+    let image_text: HashMap<Uuid, String> = images
+        .into_iter()
+        .map(|(id, ocr, desc)| {
+            (
+                id,
+                desc.or(ocr).unwrap_or_default().chars().take(300).collect(),
+            )
+        })
+        .collect();
+    let results = ranked
+        .into_iter()
+        .filter_map(|(hit, score)| {
+            let item = summaries.remove(&hit.item_id)?; // skip if the item was deleted meanwhile
+            let snippet = match (hit.chunk_id, hit.image_id) {
+                (Some(c), _) => snippets.get(&c).cloned().unwrap_or_default(),
+                (_, Some(i)) => image_text.get(&i).cloned().unwrap_or_default(),
+                _ => String::new(),
+            };
+            Some(SearchResult {
+                item,
+                score,
+                matched: Match {
+                    kind: hit.kind,
+                    snippet,
+                    chunk_id: hit.chunk_id,
+                    image_id: hit.image_id,
+                    start_ms: hit.start_ms,
+                },
+            })
+        })
+        .collect();
+    Ok(Json(SearchResponse { results }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(n: u128) -> Hit {
+        Hit {
+            item_id: Uuid::from_u128(n),
+            chunk_id: Some(n as i64),
+            image_id: None,
+            kind: "body".into(),
+            start_ms: None,
+        }
+    }
+
+    #[test]
+    fn rrf_prefers_items_found_by_both_lists() {
+        let text = vec![(hit(1), 0.0), (hit(2), 0.0)];
+        let image = vec![(hit(2), 0.0), (hit(3), 0.0)];
+        let fused = fuse(&[text, image]);
+        assert_eq!(fused[0].0.item_id, Uuid::from_u128(2));
+        assert!((fused[0].1 - (1.0 / 62.0 + 1.0 / 61.0)).abs() < 1e-12);
+        assert_eq!(fused.len(), 3);
+    }
+
+    #[test]
+    fn team_filter_always_has_team_condition() {
+        let f = team_filter(Uuid::nil(), &[], None, None);
+        assert_eq!(f.must.len(), 1);
+        let f = team_filter(Uuid::nil(), &["docs".into()], Some("u"), Some(1));
+        assert_eq!(f.must.len(), 4);
+    }
+}

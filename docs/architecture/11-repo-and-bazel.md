@@ -44,7 +44,7 @@ Windows: Bazel's documentation lists path-length limits (259 characters), symlin
 permissions and MSYS path issues. Verified on the setup PC on 2026-12-03, native Windows works
 for `//services/api` when **Developer Mode** is on (symlinks; without it crate_universe fails
 with os error 1314) and `BAZEL_SH` points to Git's `bash.exe` (without it test analysis fails
-with "No suitable shell toolchain found"). Example: `set BAZEL_SH=C:\Program Files\Git\bin\bash.exe`.
+with "No suitable shell toolchain found"). Example: `set BAZEL_SH=C:\Program Files\Git\bin\bash.exe`. With the API's TLS crates, the `ring` build script also exceeds the 260-character path limit under the default output root (C1083, path of 262 characters); fix per machine with `startup --output_user_root=C:/bz` in the git-ignored `user.bazelrc` (verified 2026-12-03).
 WSL2 remains an option.
 
 Other required tools per machine: Bazelisk (reads `.bazelversion`), Android SDK (+
