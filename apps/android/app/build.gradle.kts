@@ -5,7 +5,13 @@ plugins {
 
 android {
     namespace = "dev.hypermind.app"
-    compileSdk = 37
+    // Compose 1.13.1 requires compiling against API 37.1+ (AAR metadata check). 37.2 is the latest
+    // stable platform in Google's SDK repository (2026-12-03). Syntax: Android 16 QPR2 setup docs.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.hypermind.app"
