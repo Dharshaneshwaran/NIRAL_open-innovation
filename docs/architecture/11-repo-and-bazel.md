@@ -36,14 +36,16 @@ HyperMind/
 |--------|-----------|-------|---------|
 | iOS app | **Yes (only here)** — needs Xcode | No | No |
 | Android app | Yes | Yes | Use WSL2 |
-| Rust API | Yes | Yes | Use WSL2 |
+| Rust API | Yes | Yes | Yes (Developer Mode + `BAZEL_SH`, verified) |
 | Python worker | Yes | Yes | Use WSL2 |
 | Web app | Yes | Yes | Use WSL2 |
 
-Native Windows Bazel is not supported for this repo: Bazel's own documentation lists
-path-length limits (259 characters), symlink permissions (Developer Mode or admin) and
-MSYS path-conversion issues. Members on Windows work inside WSL2 with the repo checked out
-in the Linux filesystem (not `/mnt/c` or `/mnt/d`) for speed.
+Windows: Bazel's documentation lists path-length limits (259 characters), symlink
+permissions and MSYS path issues. Verified on the setup PC on 2026-12-03, native Windows works
+for `//services/api` when **Developer Mode** is on (symlinks; without it crate_universe fails
+with os error 1314) and `BAZEL_SH` points to Git's `bash.exe` (without it test analysis fails
+with "No suitable shell toolchain found"). Example: `set BAZEL_SH=C:\Program Files\Git\bin\bash.exe`.
+WSL2 remains an option.
 
 Other required tools per machine: Bazelisk (reads `.bazelversion`), Android SDK (+
 `ANDROID_HOME`) for Android builders, Xcode for iOS, `ffmpeg` on the worker host, and about

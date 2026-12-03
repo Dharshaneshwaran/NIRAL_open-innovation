@@ -10,3 +10,5 @@ cargo run            # listens on 127.0.0.1:8080, override with HYPERMIND_API_AD
 ```
 
 Not yet compiled: on the setup PC, Windows Application Control blocks cargo build scripts (os error 4551). Build on macOS/Linux or after an exception is granted.
+
+Bazel (from the repo root): `bun x bazelisk test //services/api:api_test` and `bun x bazelisk build //services/api:api`. Passing on the setup PC on 2026-12-03. On Windows this needs Developer Mode and `BAZEL_SH` set to Git's `bash.exe` (docs/architecture/11-repo-and-bazel.md section 2).
