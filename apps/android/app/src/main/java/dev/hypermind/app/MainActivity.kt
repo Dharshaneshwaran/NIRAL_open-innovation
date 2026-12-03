@@ -1,9 +1,10 @@
 package dev.hypermind.app
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,15 +18,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,82 +47,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeParseException
+import java.util.concurrent.Executors
 
 private val Ink = Color(0xFF202522)
 private val Muted = Color(0xFF727A74)
 private val Canvas = Color(0xFFF6F7F3)
 private val Green = Color(0xFF2D6A4F)
-
-private data class LibraryItem(
-    val title: String,
-    val source: String,
-    val kind: String,
-    val savedBy: String,
-    val age: String,
-    val status: ItemStatus,
-    val mark: String,
-    val markColor: Color,
-)
-
-private enum class ItemStatus(val label: String, val color: Color, val background: Color) {
-    Ready("Ready", Color(0xFF286447), Color(0xFFE4F2E9)),
-    Processing("Processing", Color(0xFF8A5A14), Color(0xFFFFF0D8)),
-    Partial("Partial", Color(0xFF8A5A14), Color(0xFFFFF0D8)),
-    Failed("Failed", Color(0xFF9D3F38), Color(0xFFFBE8E6)),
-}
-
-private val sampleItems = listOf(
-    LibraryItem(
-        title = "A practical guide to clean app architecture",
-        source = "developer.android.com",
-        kind = "DOCS",
-        savedBy = "Asha",
-        age = "12 min ago",
-        status = ItemStatus.Ready,
-        mark = "D",
-        markColor = Color(0xFFE1EDE5),
-    ),
-    LibraryItem(
-        title = "Dark pricing page with a clear feature comparison",
-        source = "Dribbble · UI reference",
-        kind = "UI REFERENCE",
-        savedBy = "Ravi",
-        age = "1 hour ago",
-        status = ItemStatus.Processing,
-        mark = "✳",
-        markColor = Color(0xFFEDE5F5),
-    ),
-    LibraryItem(
-        title = "Compose navigation patterns worth keeping",
-        source = "medium.com",
-        kind = "ARTICLE",
-        savedBy = "You",
-        age = "Yesterday",
-        status = ItemStatus.Partial,
-        mark = "A",
-        markColor = Color(0xFFF7E8D8),
-    ),
-    LibraryItem(
-        title = "Team conventions for polished launch screens",
-        source = "Saved skill file",
-        kind = "SKILL",
-        savedBy = "Meera",
-        age = "Yesterday",
-        status = ItemStatus.Ready,
-        mark = "S",
-        markColor = Color(0xFFE5EAF5),
-    ),
-    LibraryItem(
-        title = "A useful reference that needs to be saved again",
-        source = "example.com",
-        kind = "ARTICLE",
-        savedBy = "Asha",
-        age = "2 days ago",
-        status = ItemStatus.Failed,
-        mark = "!",
-        markColor = Color(0xFFF6E3E0),
-    ),
-)
+private val Worker = Executors.newSingleThreadExecutor()
+private val MainThread = Handler(Looper.getMainLooper())
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,23 +68,218 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HyperMindApp() {
+    var baseUrl by remember { mutableStateOf("http://10.0.2.2:8080") }
+    var token by remember { mutableStateOf("") }
+    var client by remember { mutableStateOf<ApiClient?>(null) }
+    var user by remember { mutableStateOf<SessionUser?>(null) }
+    var activeTeam by remember { mutableStateOf<Team?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var loadingItems by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableStateOf("Library") }
+    val libraryItems = remember { mutableStateListOf<SavedItem>() }
+
+    fun signOut() {
+        client = null
+        user = null
+        activeTeam = null
+        token = ""
+        libraryItems.clear()
+        error = null
+        notice = null
+        selectedTab = "Library"
+    }
+
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = Canvas) {
-            LibraryScreen(items = sampleItems)
+            val signedInClient = client
+            val team = activeTeam
+            if (signedInClient == null || user == null) {
+                SignInScreen(
+                    baseUrl = baseUrl,
+                    onBaseUrlChange = { baseUrl = it },
+                    token = token,
+                    onTokenChange = { token = it },
+                    error = error,
+                    busy = busy,
+                    onSignIn = {
+                        val url = normalizeApiBaseUrl(baseUrl)
+                        val enteredToken = token.trim()
+                        if (url.isBlank() || enteredToken.isBlank()) {
+                            error = "Enter the API address and development token."
+                        } else {
+                            busy = true
+                            error = null
+                            Worker.execute {
+                                val result = runCatching {
+                                    val api = ApiClient(url, enteredToken)
+                                    api to api.getMe()
+                                }
+                                MainThread.post {
+                                    busy = false
+                                    result.onSuccess { (api, me) ->
+                                        client = api
+                                        user = me
+                                        activeTeam = me.teams.firstOrNull()
+                                        error = if (me.teams.isEmpty()) "Your account is not a member of a team yet." else null
+                                    }.onFailure { error = it.message ?: "Could not connect to HyperMind." }
+                                }
+                            }
+                        }
+                    },
+                )
+            } else {
+                LibraryAndSaveScreen(
+                    user = user!!,
+                    activeTeam = team,
+                    teams = user!!.teams,
+                    selectedTab = selectedTab,
+                    onTabChange = { selectedTab = it },
+                    items = libraryItems,
+                    loadingItems = loadingItems,
+                    error = error,
+                    notice = notice,
+                    busy = busy,
+                    onTeamChange = {
+                        if (it.id != activeTeam?.id) {
+                            activeTeam = it
+                            error = null
+                            notice = null
+                        }
+                    },
+                    onSignOut = ::signOut,
+                    onRefresh = { refreshKey++ },
+                    onSave = { input ->
+                        val selected = activeTeam
+                        if (selected != null) {
+                            busy = true
+                            error = null
+                            notice = null
+                            Worker.execute {
+                                val result = runCatching { signedInClient.createItem(selected.id, input) }
+                                MainThread.post {
+                                    busy = false
+                                    result.onSuccess {
+                                        notice = "Saved. Processing has started."
+                                        selectedTab = "Library"
+                                        refreshKey++
+                                    }.onFailure { error = it.message ?: "Could not save this item." }
+                                }
+                            }
+                        }
+                    },
+                )
+
+                DisposableEffect(signedInClient, team?.id, refreshKey) {
+                    var active = true
+                    lateinit var poll: Runnable
+                    poll = Runnable {
+                        val selected = team
+                        if (selected != null) {
+                            MainThread.post { if (active) loadingItems = true }
+                            Worker.execute {
+                                val result = runCatching { signedInClient.getItems(selected.id) }
+                                MainThread.post {
+                                    if (!active) return@post
+                                    loadingItems = false
+                                    result.onSuccess { latest ->
+                                        libraryItems.clear()
+                                        libraryItems.addAll(latest)
+                                        error = null
+                                        if (latest.any { it.status == "queued" || it.status == "processing" }) {
+                                            MainThread.postDelayed(poll, 3_000)
+                                        }
+                                    }.onFailure { error = it.message ?: "Could not load the team library." }
+                                }
+                            }
+                        }
+                    }
+                    poll.run()
+                    onDispose {
+                        active = false
+                        MainThread.removeCallbacks(poll)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LibraryScreen(items: List<LibraryItem>) {
+private fun SignInScreen(
+    baseUrl: String,
+    onBaseUrlChange: (String) -> Unit,
+    token: String,
+    onTokenChange: (String) -> Unit,
+    error: String?,
+    busy: Boolean,
+    onSignIn: () -> Unit,
+) {
     Scaffold(containerColor = Canvas) { contentPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-                .padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
-            Spacer(Modifier.height(18.dp))
+            Text("HYPERMIND", style = MaterialTheme.typography.labelMedium, color = Green, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text("Connect to your team", style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text("Development sign-in. Your token stays in memory and is cleared when you sign out or close the app.", color = Muted)
+            Spacer(Modifier.height(20.dp))
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = onBaseUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("API address") },
+                singleLine = true,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = token,
+                onValueChange = onTokenChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Development token") },
+                supportingText = { Text("Get HYPERMIND_DEV_TOKEN privately from the backend developer.") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+            )
+            if (error != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(error, color = Color(0xFF9D3F38), style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onSignIn, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("Connect")
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Emulator: http://10.0.2.2:8080 · USB phone: run adb reverse tcp:8080 tcp:8080, then use http://127.0.0.1:8080", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun LibraryAndSaveScreen(
+    user: SessionUser,
+    activeTeam: Team?,
+    teams: List<Team>,
+    selectedTab: String,
+    onTabChange: (String) -> Unit,
+    items: List<SavedItem>,
+    loadingItems: Boolean,
+    error: String?,
+    notice: String?,
+    busy: Boolean,
+    onTeamChange: (Team) -> Unit,
+    onSignOut: () -> Unit,
+    onRefresh: () -> Unit,
+    onSave: (SaveInput) -> Unit,
+) {
+    Scaffold(containerColor = Canvas) { contentPadding ->
+        Column(modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -144,102 +287,162 @@ private fun LibraryScreen(items: List<LibraryItem>) {
             ) {
                 Column {
                     Text("HYPERMIND", style = MaterialTheme.typography.labelMedium, color = Green, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
                     Text("Team library", style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.SemiBold)
                 }
-                Surface(shape = CircleShape, color = Color(0xFFE5ECE5), modifier = Modifier.size(42.dp)) {
-                    androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                        Text("HM", color = Green, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    }
+                TextButton(onClick = onSignOut) { Text("Sign out") }
+            }
+            Text("Welcome, ${user.displayName}", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            TeamPicker(teams = teams, activeTeam = activeTeam, onTeamChange = onTeamChange)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selectedTab == "Library") Button(onClick = { onTabChange("Library") }) { Text("Library") }
+                else OutlinedButton(onClick = { onTabChange("Library") }) { Text("Library") }
+                if (selectedTab == "Save") Button(onClick = { onTabChange("Save") }) { Text("Save a link or note") }
+                else OutlinedButton(onClick = { onTabChange("Save") }) { Text("Save a link or note") }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (error != null) {
+                Text(error, color = Color(0xFF9D3F38), style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (notice != null) {
+                Text(notice, color = Green, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+            }
+            if (selectedTab == "Save") {
+                if (activeTeam == null) {
+                    Text("Select or join a team before saving items.", color = Muted)
+                } else {
+                    SaveForm(busy = busy, onSave = onSave)
                 }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text("A shared space for everything your team wants to remember.", color = Muted, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(22.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text("All items") },
-                    colors = AssistChipDefaults.assistChipColors(containerColor = Green, labelColor = Color.White),
-                    border = null,
-                )
-                AssistChip(onClick = {}, label = { Text("Links") })
-                AssistChip(onClick = {}, label = { Text("References") })
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Text("RECENT SAVES", style = MaterialTheme.typography.labelMedium, color = Muted, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("Sample items · backend connection coming later", style = MaterialTheme.typography.bodySmall, color = Muted)
-            Spacer(Modifier.height(10.dp))
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(items) { item -> LibraryItemCard(item) }
-                item { Spacer(Modifier.height(12.dp)) }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("RECENT SAVES", style = MaterialTheme.typography.labelMedium, color = Muted, fontWeight = FontWeight.Bold)
+                        Text(activeTeam?.name ?: "Select a team", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = onRefresh) { Text("Refresh") }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (teams.isEmpty()) {
+                    Text("This account has no team yet. Ask the backend developer to add your development user to a team.", color = Muted)
+                } else if (loadingItems && items.isEmpty()) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                } else if (items.isEmpty()) {
+                    Text("No items yet. Save a link or note to get started.", color = Muted)
+                }
+                LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(items, key = { it.id }) { item -> LibraryItemCard(item) }
+                    item { Spacer(Modifier.height(12.dp)) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LibraryItemCard(item: LibraryItem) {
+private fun TeamPicker(teams: List<Team>, activeTeam: Team?, onTeamChange: (Team) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        OutlinedButton(onClick = { expanded = true }, enabled = teams.size > 1) {
+            Text("Team: ${activeTeam?.name ?: "No team"}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            teams.forEach { team ->
+                DropdownMenuItem(
+                    text = { Text("${team.name} · ${team.role}") },
+                    onClick = { expanded = false; onTeamChange(team) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveForm(busy: Boolean, onSave: (SaveInput) -> Unit) {
+    var url by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Save a link or a text note", style = MaterialTheme.typography.titleLarge, color = Ink, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Link (optional)") }, singleLine = true)
+        OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Text note (optional)") }, minLines = 3)
+        OutlinedTextField(value = note, onValueChange = { note = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Why it matters (optional)") }, singleLine = true)
+        OutlinedTextField(value = tags, onValueChange = { tags = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Tags, separated by commas") }, singleLine = true)
+        Text("Uploads and screenshots are not available yet. Save one link or one text note at a time.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Button(
+            onClick = {
+                val parsedTags = tags.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }.distinct().take(20)
+                onSave(
+                    if (url.isNotBlank()) SaveInput(url = url.trim(), note = note.trim(), tags = parsedTags)
+                    else SaveInput(text = text.trim(), note = note.trim(), tags = parsedTags),
+                )
+            },
+            enabled = !busy && (url.isNotBlank() xor text.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Save to team")
+        }
+    }
+}
+
+@Composable
+private fun LibraryItemCard(item: SavedItem) {
+    val statusColor = when (item.status) {
+        "ready" -> Color(0xFF286447)
+        "failed" -> Color(0xFF9D3F38)
+        else -> Color(0xFF8A5A14)
+    }
+    val title = item.title?.takeIf(String::isNotBlank) ?: item.url ?: item.sourceDomain ?: "Saved ${item.type.replace('_', ' ')}"
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Surface(
-                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(15.dp)),
-                color = item.markColor,
-                shape = RoundedCornerShape(15.dp),
-            ) {
+        Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.Top) {
+            Surface(modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)), color = Color(0xFFE1EDE5), shape = RoundedCornerShape(14.dp)) {
                 androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                    Text(item.mark, color = Ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(item.type.firstOrNull()?.uppercase() ?: "?", color = Green, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.kind, style = MaterialTheme.typography.labelSmall, color = Green, fontWeight = FontWeight.Bold)
+                Text(item.type.replace('_', ' ').uppercase(), style = MaterialTheme.typography.labelSmall, color = Green, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Ink,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(item.source, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${item.savedBy} · ${item.age}", style = MaterialTheme.typography.labelSmall, color = Muted)
-                    Spacer(Modifier.weight(1f))
-                    Surface(color = item.status.background, shape = RoundedCornerShape(50)) {
-                        Text(
-                            item.status.label,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            color = item.status.color,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                Text("${item.savedBy} · ${timeAgo(item.createdAt)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Spacer(Modifier.height(8.dp))
+                Surface(color = statusColor.copy(alpha = 0.10f), shape = CircleShape) {
+                    Text(item.status.replaceFirstChar(Char::uppercase), modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = statusColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                }
+                item.extractionStatus?.let { extraction ->
+                    Text("Extraction: $extraction", modifier = Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = Muted)
                 }
             }
         }
     }
 }
 
+private fun timeAgo(value: String): String {
+    return try {
+        val age = Duration.between(Instant.parse(value), Instant.now())
+        when {
+            age.toMinutes() < 1 -> "just now"
+            age.toHours() < 1 -> "${age.toMinutes()} min ago"
+            age.toDays() < 1 -> "${age.toHours()} hr ago"
+            age.toDays() == 1L -> "yesterday"
+            else -> "${age.toDays()} days ago"
+        }
+    } catch (_: DateTimeParseException) {
+        "recently"
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
-private fun HyperMindAppPreview() = HyperMindApp()
+private fun HyperMindPreview() {
+    MaterialTheme { SignInScreen("http://10.0.2.2:8080", {}, "", {}, null, false, {}) }
+}
