@@ -140,7 +140,7 @@ export function MapPage() {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="flex min-w-0 flex-col gap-4">
-        <section className="relative overflow-hidden rounded-2xl border bg-[#0b1022]">
+        <section className="relative overflow-hidden rounded-2xl border bg-card">
           <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2">
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               Color
@@ -188,7 +188,7 @@ export function MapPage() {
           />
           <Legend rows={legend} focus={focus} onToggle={toggleFocus} />
           {hover && <HoverCard hover={hover} group={hover.p.cluster_id ? clusterById.get(hover.p.cluster_id)?.label : undefined} />}
-          <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-white/55">
+          <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-muted-foreground">
             Drag to rotate · right-drag to pan · scroll to zoom · click to select · double-click to open · R resets · lines join nearest neighbours
             {d.pending_count > 0 && ` · ${d.pending_count} new items not placed yet`}
           </p>
@@ -258,7 +258,7 @@ function Legend({ rows, focus, onToggle }: {
   rows: { key: string; label: string; n: number; color: string }[]; focus: Set<string>; onToggle: (k: string) => void
 }) {
   return (
-    <ul className="absolute right-3 top-14 max-h-[55%] w-56 overflow-y-auto rounded-xl border border-white/10 bg-white/5 p-1.5 text-xs text-white/90 backdrop-blur" aria-label="Legend">
+    <ul className="absolute right-3 top-14 max-h-[55%] w-56 overflow-y-auto rounded-xl border bg-background/90 p-1.5 text-xs shadow-sm backdrop-blur" aria-label="Legend">
       {rows.map(r => (
         <li key={r.key}>
           <button
@@ -266,13 +266,13 @@ function Legend({ rows, focus, onToggle }: {
             onClick={() => onToggle(r.key)}
             aria-pressed={focus.has(r.key)}
             className={cn(
-              'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-white/10',
+              'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-muted',
               focus.size > 0 && !focus.has(r.key) && 'opacity-45',
             )}
           >
             <span className="size-2.5 shrink-0 rounded-full" style={{ background: r.color }} />
             <span className="truncate">{r.label}</span>
-            <span className="ml-auto tabular-nums text-white/55">{r.n}</span>
+            <span className="ml-auto tabular-nums text-muted-foreground">{r.n}</span>
           </button>
         </li>
       ))}

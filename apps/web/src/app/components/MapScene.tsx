@@ -7,7 +7,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 export type ScenePoint = { id: string; x: number; y: number; z: number | null; cluster_id: string | null; title: string | null }
 export type SceneCluster = { id: string; label: string; center: [number, number]; center_z: number | null }
 
-const BG = '#0b1022'
+const BG = '#ffffff'
 const RADIUS = 0.028
 const NEIGHBOUR_LINKS = 2
 const HOME = new THREE.Vector3(0, 0.35, 3.1)
@@ -103,7 +103,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     controls.addEventListener('start', () => (controls.autoRotate = false)) // the user takes over
 
     const tag = document.createElement('div')
-    tag.className = 'pointer-events-none max-w-56 truncate rounded-md bg-white/95 px-2 py-0.5 text-[11px] font-medium text-stone-900 shadow'
+    tag.className = 'pointer-events-none max-w-56 truncate rounded-md bg-stone-900 px-2 py-0.5 text-[11px] font-medium text-white shadow'
     const itemLabel = new CSS2DObject(tag)
     itemLabel.visible = false
     scene.add(itemLabel)
@@ -220,7 +220,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     hg.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(points.length * 3), 3))
     const halos = new THREE.Points(hg, new THREE.PointsMaterial({
       size: 0.42, map: haloTexture(), vertexColors: true, transparent: true, opacity: 0.32,
-      depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
+      depthWrite: false, blending: THREE.NormalBlending, sizeAttenuation: true,
     }))
 
     // Lines to each item's nearest neighbours in the 3D layout (UMAP keeps local neighbourhoods).
@@ -237,11 +237,11 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     })
     const lg = new THREE.BufferGeometry()
     lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3))
-    const links = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#8b93b8', transparent: true, opacity: 0.16, depthWrite: false }))
+    const links = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#94a3b8', transparent: true, opacity: 0.35, depthWrite: false }))
 
     const groupLabels = clusters.map(c => {
       const div = document.createElement('div')
-      div.className = 'pointer-events-none whitespace-nowrap rounded-full border border-white/10 bg-[#0b1022]/70 px-2.5 py-0.5 text-xs font-semibold text-white/90 backdrop-blur-sm'
+      div.className = 'pointer-events-none whitespace-nowrap rounded-full border border-stone-200 bg-white/85 px-2.5 py-0.5 text-xs font-semibold text-stone-800 shadow-sm backdrop-blur-sm'
       div.textContent = c.label
       const l = new CSS2DObject(div)
       l.position.copy(pos({ x: c.center[0], y: c.center[1], z: c.center_z })).add(new THREE.Vector3(0, 0.12, 0))
@@ -263,7 +263,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
       c.set(colorOf(p))
       if (!on) c.lerp(bg, 0.8)
       sc.dots!.setColorAt(i, c)
-      hc.setXYZ(i, on ? c.r : 0, on ? c.g : 0, on ? c.b : 0) // additive: black = no glow
+      hc.setXYZ(i, on ? c.r : bg.r, on ? c.g : bg.g, on ? c.b : bg.b) // background colour = no visible glow
       const v = pos(p), k = p.id === selected ? 1.9 : on ? 1 : 0.7
       sc.dots!.setMatrixAt(i, m.compose(v, new THREE.Quaternion(), new THREE.Vector3(k, k, k)))
     })
@@ -276,7 +276,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     const matches = filtered ? points.filter(p => active.has(p.id) && p.id !== selected) : []
     sc.titleLabels = matches.length <= 15 ? matches.map(p => {
       const div = document.createElement('div')
-      div.className = 'pointer-events-none max-w-48 truncate rounded-md bg-[#0b1022]/80 px-1.5 py-0.5 text-[11px] text-white/90'
+      div.className = 'pointer-events-none max-w-48 truncate rounded-md bg-white/90 px-1.5 py-0.5 text-[11px] text-stone-700 shadow-sm'
       div.textContent = p.title ?? '(untitled)'
       const l = new CSS2DObject(div)
       l.position.copy(pos(p)).add(new THREE.Vector3(0, -0.075, 0))
@@ -316,7 +316,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
   }
 
   if (failed) {
-    return <div className="grid h-[62vh] min-h-[420px] place-items-center bg-[#0b1022] text-sm text-white/70">This browser cannot show 3D (WebGL is off). The list below has every item.</div>
+    return <div className="grid h-[62vh] min-h-[420px] place-items-center bg-card text-sm text-muted-foreground">This browser cannot show 3D (WebGL is off). The list below has every item.</div>
   }
   return (
     <div
@@ -332,10 +332,10 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
       }}
     >
       <div ref={host} className="absolute inset-0" />
-      <div className="absolute bottom-3 right-3 flex flex-col overflow-hidden rounded-lg border border-white/10 bg-white/5 text-white/80 backdrop-blur">
-        <button type="button" aria-label="Zoom in" onClick={() => zoom(0.7)} className="grid size-8 cursor-pointer place-items-center hover:bg-white/10"><Plus className="size-4" /></button>
-        <button type="button" aria-label="Zoom out" onClick={() => zoom(1.4)} className="grid size-8 cursor-pointer place-items-center border-t border-white/10 hover:bg-white/10"><Minus className="size-4" /></button>
-        <button type="button" aria-label="Reset view" onClick={reset} className="grid size-8 cursor-pointer place-items-center border-t border-white/10 hover:bg-white/10"><Maximize2 className="size-4" /></button>
+      <div className="absolute bottom-3 right-3 flex flex-col overflow-hidden rounded-lg border bg-background shadow-sm">
+        <button type="button" aria-label="Zoom in" onClick={() => zoom(0.7)} className="grid size-8 cursor-pointer place-items-center hover:bg-muted"><Plus className="size-4" /></button>
+        <button type="button" aria-label="Zoom out" onClick={() => zoom(1.4)} className="grid size-8 cursor-pointer place-items-center border-t hover:bg-muted"><Minus className="size-4" /></button>
+        <button type="button" aria-label="Reset view" onClick={reset} className="grid size-8 cursor-pointer place-items-center border-t hover:bg-muted"><Maximize2 className="size-4" /></button>
       </div>
     </div>
   )
