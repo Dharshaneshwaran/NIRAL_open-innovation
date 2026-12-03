@@ -34,7 +34,11 @@ data class SaveInput(
     val tags: List<String> = emptyList(),
 )
 
-class ApiException(val statusCode: Int, message: String) : Exception(message)
+class ApiException(
+    val statusCode: Int,
+    message: String,
+    val alreadySaved: Boolean = false,
+) : Exception(message)
 
 /** Small API client for the endpoints currently implemented by the backend. */
 class ApiClient(baseUrl: String, private val token: String) {
@@ -123,7 +127,11 @@ class ApiClient(baseUrl: String, private val token: String) {
                 val details = error?.optJSONObject("details")
                 if (error?.optString("code") == "duplicate") {
                     val existingId = details?.optString("existing_item_id")
-                    throw ApiException(status, "Already saved in this team${existingId?.let { " (item $it)" } ?: ""}")
+                    throw ApiException(
+                        status,
+                        "Already saved in this team${existingId?.let { " (item $it)" } ?: ""}",
+                        alreadySaved = true,
+                    )
                 }
                 throw ApiException(status, message)
             }
@@ -154,7 +162,7 @@ class ApiClient(baseUrl: String, private val token: String) {
     }
 }
 
-private fun JSONObject.optionalString(key: String): String? =
+internal fun JSONObject.optionalString(key: String): String? =
     if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)
 
 fun normalizeApiBaseUrl(raw: String): String = raw.trim().trimEnd('/')

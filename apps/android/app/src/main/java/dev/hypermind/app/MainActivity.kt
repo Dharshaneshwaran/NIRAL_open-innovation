@@ -5,6 +5,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.content.Intent
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import java.util.UUID
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Unit = {}) {
+    val context = LocalContext.current
     val defaultApiAddress = remember { defaultApiBaseUrl() }
     var baseUrl by remember { mutableStateOf(defaultApiAddress) }
     var token by remember { mutableStateOf("") }
@@ -99,6 +106,46 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
     var refreshKey by remember { mutableStateOf(0) }
     var selectedTab by remember(incomingShare) { mutableStateOf(if (incomingShare != null) "Save" else "Library") }
     val libraryItems = remember { mutableStateListOf<SavedItem>() }
+    val preferences = remember(context) {
+        context.getSharedPreferences(SaveItemWorker.PREFS, Context.MODE_PRIVATE)
+    }
+    var lastSaveWorkId by remember {
+        mutableStateOf(preferences.getString(SaveItemWorker.KEY_LAST_SAVE_WORK_ID, null))
+    }
+
+    DisposableEffect(context, lastSaveWorkId) {
+        val id = lastSaveWorkId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (id == null) return@DisposableEffect onDispose { }
+        val workInfoLiveData = WorkManager.getInstance(context).getWorkInfoByIdLiveData(id)
+        val observer = Observer<WorkInfo?> { info ->
+            when (info?.state) {
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED, WorkInfo.State.RUNNING -> {
+                    notice = "Saving in the background. It will retry when your connection returns."
+                    error = null
+                }
+                WorkInfo.State.SUCCEEDED -> {
+                    notice = when (info.outputData.getString(SaveItemWorker.KEY_OUTCOME)) {
+                        SaveItemWorker.OUTCOME_DUPLICATE -> "Already saved in this team."
+                        else -> "Saved. Processing has started."
+                    }
+                    error = null
+                    refreshKey++
+                }
+                WorkInfo.State.FAILED -> {
+                    error = info.outputData.getString(SaveItemWorker.KEY_MESSAGE)
+                        ?: "Couldn't save this item after retries. Check your connection and try again."
+                    notice = null
+                }
+                WorkInfo.State.CANCELLED -> {
+                    notice = null
+                    error = "Save was cancelled. You can try again."
+                }
+                null -> Unit
+            }
+        }
+        workInfoLiveData.observeForever(observer)
+        onDispose { workInfoLiveData.removeObserver(observer) }
+    }
 
     fun signOut() {
         client = null
@@ -147,6 +194,9 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                                         client = api
                                         user = me
                                         activeTeam = me.teams.firstOrNull()
+                                        preferences.edit()
+                                            .putString(SaveItemWorker.KEY_API_URL, url)
+                                            .apply()
                                         error = if (me.teams.isEmpty()) "Your account is not a member of a team yet." else null
                                     }.onFailure { error = it.message ?: "Could not connect to HyperMind." }
                                 }
@@ -183,14 +233,19 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                             error = null
                             notice = null
                             Worker.execute {
-                                val result = runCatching { signedInClient.createItem(selected.id, input) }
+                                val result = runCatching {
+                                    SaveItemWorker.enqueue(context.applicationContext, token, selected.id, input)
+                                }
                                 MainThread.post {
                                     busy = false
-                                    result.onSuccess {
-                                        notice = "Saved. Processing has started."
+                                    result.onSuccess { workId ->
+                                        preferences.edit()
+                                            .putString(SaveItemWorker.KEY_LAST_SAVE_WORK_ID, workId.toString())
+                                            .apply()
+                                        lastSaveWorkId = workId.toString()
+                                        notice = "Saving in the background. It will retry when your connection returns."
                                         selectedTab = "Library"
                                         onShareConsumed()
-                                        refreshKey++
                                     }.onFailure { error = it.message ?: "Could not save this item." }
                                 }
                             }
@@ -257,7 +312,7 @@ private fun SignInScreen(
             Spacer(Modifier.height(6.dp))
             Text("Connect to your team", style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            Text("Development sign-in. Your token stays in memory and is cleared when you sign out or close the app.", color = Muted)
+            Text("Development sign-in. The token stays in memory; pending saves keep an encrypted copy until they finish.", color = Muted)
             Spacer(Modifier.height(20.dp))
             OutlinedTextField(
                 value = baseUrl,

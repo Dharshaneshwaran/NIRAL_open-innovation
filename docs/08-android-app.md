@@ -34,9 +34,13 @@ Behaviour:
    and `EXTRA_STREAM` (URIs for images/files).
 2. Extract the first URL from the text; send the rest as `shared_text`.
 3. Open the Save screen with the shared content prefilled for review, plus note and tags fields.
-4. Send in a `WorkManager` job so saving survives the activity closing and retries when
-   offline [OPEN: WorkManager vs simple coroutine — WorkManager recommended].
-5. Toast "Saved" / "Already saved by X".
+4. Queue the save in `WorkManager` so it survives the activity or process closing, runs when
+   a network is available, and retries temporary connection/server failures. The pending
+   request (including its development token) is encrypted with an Android Keystore AES-GCM
+   key in app-private storage and deleted when the save succeeds, is already present, or
+   fails permanently.
+5. Show "Saved" after creation, "Already saved in this team" for the API's duplicate response,
+   a pending/retrying message while queued, or a clear error after permanent failure/retries.
 
 Images and files are not registered as share targets until the backend upload flow is available. Markdown files may arrive as `text/plain`; they can currently be saved as text, but skill classification is not yet implemented in the Android UI.
 
