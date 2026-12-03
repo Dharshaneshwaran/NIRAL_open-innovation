@@ -75,6 +75,11 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/tokens/{id}", axum::routing::delete(tokens::revoke))
         .with_state(state)
         .merge(mcp_routes)
+        // Nothing may hang forever: any request still running after 60 s gets 408.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(60),
+        ))
 }
 
 /// `GET /healthz`: 200 `ok` while the process is up (04 section 3.10).
@@ -84,13 +89,18 @@ async fn healthz() -> &'static str {
 
 /// `GET /readyz`: 200 if Neon, Qdrant and the worker are reachable, else 503.
 async fn readyz(State(st): State<AppState>) -> StatusCode {
-    let db = sqlx::query("SELECT 1").execute(&st.db).await.is_ok();
-    let qd = st
-        .qdrant
-        .collection_exists(search::CHUNKS)
+    let limit = Duration::from_secs(5);
+    let db = matches!(
+        tokio::time::timeout(limit, sqlx::query("SELECT 1").execute(&st.db)).await,
+        Ok(Ok(_))
+    );
+    let qd = matches!(
+        tokio::time::timeout(limit, st.qdrant.collection_exists(search::CHUNKS)).await,
+        Ok(Ok(true))
+    );
+    let wk = tokio::time::timeout(limit, st.worker.healthy())
         .await
         .unwrap_or(false);
-    let wk = st.worker.healthy().await;
     if db && qd && wk {
         StatusCode::OK
     } else {
@@ -150,9 +160,15 @@ async fn main() {
         None
     };
 
+    // Neon closes idle connections and its compute can scale to zero. Short-lived pooled
+    // connections plus a ping before use avoid requests waiting on a dead socket.
     let db = PgPoolOptions::new()
         .max_connections(10)
-        .acquire_timeout(Duration::from_secs(10))
+        .min_connections(1)
+        .acquire_timeout(Duration::from_secs(8))
+        .idle_timeout(Some(Duration::from_secs(60)))
+        .max_lifetime(Some(Duration::from_secs(15 * 60)))
+        .test_before_acquire(true)
         .connect_with(pg_options(&env("DATABASE_URL")))
         .await
         .expect("cannot connect to DATABASE_URL");
