@@ -1,0 +1,23 @@
+load("@crates//:defs.bzl", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+package(default_visibility = ["//visibility:private"])
+
+exports_files(["Cargo.toml", "Cargo.lock"])
+
+rust_binary(
+    name = "api",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    deps = all_crate_deps(normal = True),
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+)
+
+# Compiles src/main.rs in test mode, so the #[cfg(test)] module runs.
+rust_test(
+    name = "api_test",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    deps = all_crate_deps(normal = True, normal_dev = True),
+    proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+)

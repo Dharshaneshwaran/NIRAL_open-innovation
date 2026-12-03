@@ -27,14 +27,25 @@ bazel_dep(name = "rules_xcodeproj", version = "4.1.0", dev_dependency = True)
 # version before enabling (doc 11 section 3).
 # ---------------------------------------------------------------------------
 
-# Rust crates: enable with services/api/Cargo.toml + Cargo.lock
-# crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
-# crate.from_cargo(
-#     name = "crates",
-#     cargo_lockfile = "//services/api:Cargo.lock",
-#     manifests = ["//services/api:Cargo.toml"],
-# )
-# use_repo(crate, "crates")
+# Rust toolchain. 1.99.1 is the newest version rules_rust 0.75.0 knows
+# (DEFAULT_RUST_VERSION and known_shas.bzl at tag 0.75.0). Bazel downloads it hermetically;
+# local cargo may be newer.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    versions = ["1.99.1"],
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains("@rust_toolchains//:all")
+
+# Rust crates from services/api/Cargo.lock (Cargo stays the source of truth).
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//services/api:Cargo.lock",
+    manifests = ["//services/api:Cargo.toml"],
+)
+use_repo(crate, "crates")
 
 # Python wheels: enable with services/worker/requirements.lock (exported by `uv export`).
 # python_version is open decision D17.
