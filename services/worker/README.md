@@ -10,3 +10,11 @@ uv run pytest
 uv run hypermind-worker     # 127.0.0.1:8081
 uv export --format requirements-txt --no-dev --no-emit-project -o requirements.lock   # after any dependency change
 ```
+
+Qdrant setup (idempotent, creates collections + payload indexes from doc 03 section 4 and records them in Neon `vector_indexes`):
+
+```sh
+uv run --env-file ../../.env python -m hypermind_worker.qdrant_setup
+```
+
+Bazel: `bazel test //services/worker:worker_test` (Linux/macOS; skipped on native Windows, 15-open-decisions V15).

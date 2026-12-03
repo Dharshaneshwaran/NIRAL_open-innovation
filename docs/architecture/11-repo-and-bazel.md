@@ -121,7 +121,7 @@ services/worker/requirements.lock` produces the file Bazel reads. Both are commi
 | `//apps/android:app` | APK |
 | `//apps/ios:HyperMind` | iOS app (+ extension) |
 | `//apps/ios:xcodeproj` | Generated Xcode project |
-| `//db:migrate` | Runs migrations against `$DATABASE_URL` |
+| `//services/api:api_test`, `//services/worker:worker_test` | Verified 2026-12-03 (worker test skipped on native Windows, see 15 V15) |
 
 ## 5. Common commands
 
@@ -134,7 +134,7 @@ bazel run   //apps/web:dev
 bazel build //apps/android:app && adb install -r bazel-bin/apps/android/app.apk
 bazel mobile-install //apps/android:app            # [VERIFY with rules_android version]
 bazel run   //apps/ios:xcodeproj                   # then open in Xcode on the Mac
-bazel run   //db:migrate
+bun --env-file=.env tools/migrate.ts    # migrations (not a Bazel target)
 ```
 
 ## 6. Known risks and the fallback rule

@@ -1,0 +1,35 @@
+load("@rules_apple//apple:ios.bzl", "ios_application")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+load("@rules_xcodeproj//xcodeproj:xcodeproj.bzl", "xcodeproj")
+
+# iOS app (docs/07-ios-app.md). Builds only on macOS with Xcode.
+# Pattern from rules_apple 5.4.0 examples/ios/HelloWorldSwift and rules_xcodeproj 4.1.0 examples.
+
+# D5 (docs/15-open-decisions.md): iOS 17. Xcode 27 deploys to iOS 15-27 but runs and debugs only on
+# devices with iOS 17 or later (developer.apple.com/support/xcode, 2026-12-03).
+MINIMUM_IOS = "17.0"
+
+swift_library(
+    name = "HyperMindLib",
+    srcs = glob(["HyperMind/**/*.swift"]),
+    module_name = "HyperMind",
+    tags = ["manual"],
+)
+
+ios_application(
+    name = "HyperMind",
+    bundle_id = "dev.hypermind.app",
+    families = ["iphone"],
+    infoplists = ["Info.plist"],
+    minimum_os_version = MINIMUM_IOS,
+    tags = ["manual"],
+    deps = [":HyperMindLib"],
+)
+
+# bazel run //apps/ios:xcodeproj  -> generates HyperMind.xcodeproj next to this file (git-ignored).
+xcodeproj(
+    name = "xcodeproj",
+    project_name = "HyperMind",
+    tags = ["manual"],
+    top_level_targets = [":HyperMind"],
+)

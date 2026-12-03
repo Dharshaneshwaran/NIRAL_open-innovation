@@ -11,3 +11,11 @@ def test_healthz_reports_models() -> None:
 
 def test_no_public_docs() -> None:
     assert TestClient(app).get("/docs").status_code == 404
+
+
+if __name__ == "__main__":
+    import sys
+
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

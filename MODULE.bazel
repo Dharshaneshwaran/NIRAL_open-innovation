@@ -8,6 +8,7 @@
 module(name = "hypermind", version = "0.1.0")
 
 # Languages / platforms
+bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "aspect_rules_js", version = "3.6.1")
@@ -47,15 +48,19 @@ crate.from_cargo(
 )
 use_repo(crate, "crates")
 
-# Python wheels: enable with services/worker/requirements.lock (exported by `uv export`).
-# python_version is open decision D17.
-# pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
-# pip.parse(
-#     hub_name = "pypi",
-#     python_version = "<D17>",
-#     requirements_lock = "//services/worker:requirements.lock",
-# )
-# use_repo(pip, "pypi")
+# Python 3.11 (decision D17). Hermetic interpreter from rules_python.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.11", is_default = True)
+
+# Python wheels from services/worker/requirements.lock, exported from uv.lock with
+# `uv export --format requirements-txt --all-groups --no-emit-project` (includes test deps).
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi",
+    python_version = "3.11",
+    requirements_lock = "//services/worker:requirements.lock",
+)
+use_repo(pip, "pypi")
 
 # npm packages: enable with the web app lock file. rules_js 3.6.1 does not read bun.lock
 # (open decision D20): either `pnpm_lock = "//:pnpm-lock.yaml"` or, with bun,

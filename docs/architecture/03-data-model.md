@@ -296,8 +296,9 @@ Inputs: team id, query text, optional `types`, `saved_by`, `since`, limit.
    ```
 
    The first prefetch is dense vector search; the second is BM25 on the `text` payload
-   index. The exact JSON shape of a BM25 text prefetch MUST be copied from Qdrant's
-   "Full-Text Search" and "Hybrid Search" docs for the cluster version [VERIFY V25].
+   index: the query is a text query and the payload field name goes in `using` (verified
+   with Python `qdrant-client` 1.20.0 on 2026-12-03 as
+   `Prefetch(query=TextQuery(text=q), using="text")`, V25).
 4. **Image search** (`mode` `all` or `image`): nearest neighbours on `images_v1` with the
    SigLIP 2 text vector, same filter, limit 50.
 5. The API keeps the best-scoring point per `item_id`, merges the text and image lists
