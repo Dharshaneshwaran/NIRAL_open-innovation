@@ -115,12 +115,82 @@ def split_sections(markdown: str) -> list[tuple[str | None, str]]:
     return sections
 
 
+CODE_MARK = "HMCODEBLOCK{}X"
+_CODE_MARK_RE = re.compile(r"`*HMCODEBLOCK(\d+)X`*")
+
+
+def _code_text(pre) -> str:
+    """Text of a <pre>. Highlighters often put each line in its own element without newline
+    characters, so join those elements line by line; otherwise keep the text as it is."""
+    lines = pre.xpath(".//*[@data-line or contains(concat(' ', normalize-space(@class), ' '), ' line ')]")
+    if len(lines) > 1 and "\n" not in pre.text_content().strip():
+        return "\n".join(ln.text_content().rstrip() for ln in lines).strip("\n")
+    return pre.text_content().strip("\n")
+
+
+def _code_widget(pre, code: str):
+    """The outermost element around a <pre> that holds little besides the code (tabs, copy
+    buttons, file names). Docs sites wrap code in such widgets and trafilatura drops them as
+    boilerplate, so the marker has to replace the whole widget."""
+    node = pre
+    while True:
+        parent = node.getparent()
+        if parent is None or parent.tag in ("body", "article", "main", "section"):
+            return node
+        if len(parent.text_content()) - len(code) > 120:  # real prose around it: stop here
+            return node
+        node = parent
+
+
+def protect_code_blocks(html: str) -> tuple[str, list[str]]:
+    """Swap every code widget (<pre> and its wrappers) for a marker paragraph before trafilatura,
+    which drops some code blocks and glues the lines of others (seen on nextjs.org and
+    tailwindcss.com, 2026-12-03). Returns the new HTML and the code blocks;
+    `restore_code_blocks` puts them back."""
+    from lxml import etree
+    from lxml import html as lxml_html
+
+    try:
+        doc = lxml_html.fromstring(html)
+    except (ValueError, TypeError, etree.ParserError):  # empty or not parseable: leave it to trafilatura
+        return html, []
+    blocks: list[str] = []
+    for pre in doc.xpath("//pre"):
+        if doc not in pre.iterancestors():  # inside a widget already replaced (other tabs)
+            continue
+        code = _code_text(pre)
+        if not code.strip():
+            continue
+        widget = _code_widget(pre, code)
+        parent = widget.getparent()
+        if parent is None:
+            continue
+        marker = lxml_html.Element("p")
+        marker.text = CODE_MARK.format(len(blocks))
+        marker.tail = widget.tail
+        blocks.append(code)
+        parent.replace(widget, marker)
+    return (lxml_html.tostring(doc, encoding="unicode") if blocks else html), blocks
+
+
+def restore_code_blocks(text: str, blocks: list[str], fenced: bool) -> str:
+    def put(m: re.Match) -> str:
+        i = int(m.group(1))
+        if i >= len(blocks):
+            return ""
+        return f"\n```\n{blocks[i]}\n```\n" if fenced else f"\n{blocks[i]}\n"
+
+    return _CODE_MARK_RE.sub(put, text) if blocks else text
+
+
 def extract_web(html: str, url: str, type_hint: str | None) -> Extracted:
     meta = trafilatura.extract_metadata(html, default_url=url)
     title = (meta.title if meta else None) or None
     author = (meta.author if meta else None) or None
     date = (meta.date if meta else None) or None
+    html, code_blocks = protect_code_blocks(html)
     text = trafilatura.extract(html, url=url, include_comments=False, include_tables=True) or ""
+    text = restore_code_blocks(text, code_blocks, fenced=False)
     item_type = type_hint or classify_html(html, text)
     if item_type not in ("article", "docs", "page"):
         item_type = "page"
@@ -128,7 +198,8 @@ def extract_web(html: str, url: str, type_hint: str | None) -> Extracted:
     parts: list[Part] = []
     if item_type == "docs":
         md = trafilatura.extract(html, url=url, include_comments=False, include_tables=True,
-                                 output_format="markdown", include_formatting=True) or text
+                                 output_format="markdown", include_formatting=True)
+        md = restore_code_blocks(md, code_blocks, fenced=True) if md else text
         for heading, body in split_sections(md):
             for piece in split_paragraphs(body):
                 parts.append(Part("doc_section", piece, heading))
