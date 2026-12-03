@@ -1,0 +1,54 @@
+# Secrets (docs/architecture/11-repo-and-bazel.md section 8): never commit real values.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cookies*.txt
+instagram-cookies*
+
+# Bazel
+bazel-*
+user.bazelrc
+MODULE.bazel.lock.tmp
+
+# Bun / Node
+node_modules/
+*.tsbuildinfo
+dist/
+.vite/
+
+# Rust
+target/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Android / Gradle / Kotlin
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# iOS / Xcode
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# LaTeX build output
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz

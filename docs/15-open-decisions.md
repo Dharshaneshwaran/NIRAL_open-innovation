@@ -26,12 +26,14 @@ result and the date when resolved.
 | D17 | Python version and worker host platform | — | Hour 0 | D | |
 | D18 | Team member names → roles A–D | — | Hour 0 | Team | |
 | D19 | Hackathon rules on scraping third-party platforms | Read the rules | Hour 0 | Team | |
+| D20 | How Bazel reads npm packages when the team uses bun | (a) `bun install --yarn` writes `yarn.lock` and `npm_translate_lock(yarn_lock=...)` reads it (untested); (b) add `pnpm-lock.yaml` only for Bazel, bun for everything else; (c) bun only for local dev, pnpm for the web app. `aspect_rules_js` 3.6.1 has no `bun.lock` support | Hour 1 | D | Open. Team chose bun for JS tooling (R9). |
+| D21 | API details missing from `04-api-spec.md`, proposed in `api/openapi.yaml` (each marked [OPEN] there) | List/detail/similar/collections/`events/ticket` response bodies; where `existing_item_id` sits in the 409 body; `X-Team-Id` is not sent to `/v1/me`, `POST /v1/teams` and `POST /v1/invites/{code}/accept` (04 and 12 say every request) | Hour 0 | C | |
 
 ## 2. Facts to verify hands-on (from documentation or search, not yet tested)
 
 | # | Fact | Source type | Test | Result |
 |---|------|-------------|------|--------|
-| V1 | Neon supports `pgvector` with HNSW indexes on the team's project | Neon docs | `CREATE EXTENSION vector;` + create HNSW index | |
+| V1 | Neon supports `pgvector` with HNSW indexes on the team's project | Neon docs | `CREATE EXTENSION vector;` + create HNSW index | Partly done 2026-12-02: on the shared Neon project (PostgreSQL 18.7) `vector` 0.8.7 is available, and `0001_init.sql` (13 tables, 28 indexes incl. both HNSW indexes) ran inside a transaction that was rolled back. Nothing is applied yet. Search with HNSW still untested. |
 | V2 | Neon Auth (managed Better Auth) is available on the team's plan, and its JWKS URL / issuer / audience for JWT verification | Neon docs, changelog | Sign in on web, verify JWT in Rust | |
 | V3 | A workable sign-in flow for **native** iOS and Android apps with Neon Auth | Not found in research | Prototype in hour 1 | |
 | V4 | Neon object storage availability on the plan and support for pre-signed upload/download URLs | Neon changelog (5 GB on free plan was reported) | Upload + signed GET | |
@@ -53,6 +55,7 @@ result and the date when resolved.
 | V20 | pgvector HNSW + `WHERE` filter returns enough rows at our scale; `hnsw.ef_search` tuning on Neon | pgvector docs | Search with type filter | |
 | V21 | Transcription time of a 60 s reel on the demo host | — | Measure | |
 | V22 | UMAP time for 5,000 items on the demo host | — | Measure with synthetic vectors | |
+| V23 | The pinned Bazel 9.3.3 and module versions in `MODULE.bazel` resolve together | BCR, rulesets docs | `bazel mod graph` on macOS or Linux (no Bazel on the Windows setup machine) | |
 
 ## 3. Resolved
 
@@ -66,3 +69,5 @@ result and the date when resolved.
 | R6 | iOS build machine | M5 MacBook | 2026-12-03 |
 | R7 | AI coding tools to support | OpenCode, Kiro | 2026-12-03 |
 | R8 | Team size | 4 | 2026-12-03 |
+| R9 | JavaScript/TypeScript package manager | bun (version 1.4.5 installed; latest release on 2026-12-02). Bazel integration: see D20 | 2026-12-02 |
+| R10 | Neon project and database | Neon database `neondb` (PostgreSQL 18.7). Connection string kept only in the git-ignored `.env`. Connection and `0001_init.sql` dry run (rolled back) checked on 2026-12-02; no schema applied yet | 2026-12-02 |

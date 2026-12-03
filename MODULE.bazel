@@ -1,0 +1,59 @@
+# HyperMind monorepo (docs/architecture/11-repo-and-bazel.md).
+#
+# Versions are the latest non-yanked releases in the Bazel Central Registry on 2026-12-02
+# (registry.bazel.build) and are recorded in docs/architecture/adr/0004-bazel.md.
+# Not yet resolved with Bazel: no Bazel binary on the setup machine (Windows). The first
+# `bazel mod graph` on macOS/Linux is the real check (open item in docs/15-open-decisions.md).
+
+module(name = "hypermind", version = "0.1.0")
+
+# Languages / platforms
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
+bazel_dep(name = "rules_kotlin", version = "2.4.21")
+bazel_dep(name = "rules_android", version = "0.8.2")
+bazel_dep(name = "rules_jvm_external", version = "7.2")
+bazel_dep(name = "rules_apple", version = "5.4.0")
+bazel_dep(name = "rules_swift", version = "4.3.0")
+bazel_dep(name = "apple_support", version = "2.13.0")
+bazel_dep(name = "rules_xcodeproj", version = "4.1.0", dev_dependency = True)
+
+# ---------------------------------------------------------------------------
+# Dependency extensions. Each block is enabled in the same commit that adds the
+# lock file it reads; Bazel fails to load MODULE.bazel if a referenced file is missing.
+# Extension attribute names MUST be checked against each ruleset's docs at the pinned
+# version before enabling (doc 11 section 3).
+# ---------------------------------------------------------------------------
+
+# Rust crates: enable with services/api/Cargo.toml + Cargo.lock
+# crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# crate.from_cargo(
+#     name = "crates",
+#     cargo_lockfile = "//services/api:Cargo.lock",
+#     manifests = ["//services/api:Cargo.toml"],
+# )
+# use_repo(crate, "crates")
+
+# Python wheels: enable with services/worker/requirements.lock (exported by `uv export`).
+# python_version is open decision D17.
+# pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+# pip.parse(
+#     hub_name = "pypi",
+#     python_version = "<D17>",
+#     requirements_lock = "//services/worker:requirements.lock",
+# )
+# use_repo(pip, "pypi")
+
+# npm packages: enable with the web app lock file. rules_js 3.6.1 does not read bun.lock
+# (open decision D20): either `pnpm_lock = "//:pnpm-lock.yaml"` or, with bun,
+# `yarn_lock = "//:yarn.lock"` written by `bun install --yarn` (must be tested first).
+# npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+# npm.npm_translate_lock(name = "npm", yarn_lock = "//:yarn.lock")
+# use_repo(npm, "npm")
+
+# Maven artifacts for Android: enable with maven_install.json and the artifact list (decision D6).
+# maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+# maven.install(artifacts = ["<group:artifact:version>"], lock_file = "//:maven_install.json")
+# use_repo(maven, "maven")

@@ -4,10 +4,13 @@
 
 ```
 HyperMind/
-├── MODULE.bazel                 # Bzlmod dependencies
+├── MODULE.bazel                 # Bzlmod dependencies (versions pinned, see adr/0004-bazel.md)
 ├── .bazelversion                # pinned Bazel version
 ├── .bazelrc                     # shared flags (+ user.bazelrc, git-ignored)
 ├── BUILD.bazel
+├── package.json                 # root JS workspace, package manager: bun
+├── .env.example                 # variable names only; .env is git-ignored
+├── .gitignore  .gitattributes
 ├── AGENTS.md                    # rules for OpenCode while building HyperMind itself
 ├── api/
 │   └── openapi.yaml             # API contract (source of truth for all clients)
@@ -21,10 +24,10 @@ HyperMind/
 │   ├── api/                     # Rust (Axum, sqlx, rmcp)  Cargo.toml + Cargo.lock
 │   └── worker/                  # Python  pyproject.toml + uv.lock + requirements.lock
 ├── tools/                       # scripts: migrate, seed demo data, export openapi
-├── problem-statement/           # LaTeX problem statement + PDF
-├── architecture/                # system architecture (this folder) + LaTeX PDF + ADRs
-├── docs/                        # product and implementation docs (pipeline, MCP, apps, plan)
-└── research/                    # research PDFs that led to the idea
+└── docs/                        # all documentation
+    ├── architecture/            # system architecture (this folder) + LaTeX PDF + ADRs
+    ├── problem-statement/       # LaTeX problem statement + PDF
+    └── research/                # research PDFs that led to the idea
 ```
 
 ## 2. Host requirements
@@ -86,9 +89,11 @@ pip.parse(
 )
 use_repo(pip, "pypi")
 
-# npm packages from pnpm-lock.yaml
+# npm packages: rules_js reads pnpm-lock.yaml, or yarn.lock / package-lock.json (converted).
+# The team uses bun; see decision D20 in docs/15-open-decisions.md. Example with bun
+# writing yarn.lock (`bun install --yarn`) [VERIFY - not tested]:
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
-npm.npm_translate_lock(name = "npm", pnpm_lock = "//:pnpm-lock.yaml")
+npm.npm_translate_lock(name = "npm", yarn_lock = "//:yarn.lock")   # or pnpm_lock = "//:pnpm-lock.yaml"
 use_repo(npm, "npm")
 
 # Maven artifacts for Android (Compose, OkHttp, kotlinx.serialization, …)
@@ -140,7 +145,7 @@ bazel run   //db:migrate
 
 **Fallback rule (agreed by the team):** if a Bazel problem blocks a member for more than
 60 minutes, that member continues with the platform's native tool (Xcode, Gradle, cargo,
-uv, pnpm) for the hackathon, records the problem in `docs/15-open-decisions.md`, and the
+uv, bun) for the hackathon, records the problem in `docs/15-open-decisions.md`, and the
 Bazel target is fixed after the demo. The demo is never blocked by the build system.
 
 ## 7. Caching

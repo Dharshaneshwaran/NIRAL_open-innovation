@@ -2,7 +2,7 @@
 
 Built with Bazel via `rules_js` (Aspect); rules_js includes a Vite + React example
 (`examples/vite6`) to start from [VERIFY at pinned version]. Day-to-day development MAY
-use `pnpm dev` (Vite dev server) for hot reload; CI/production builds go through Bazel.
+use `bun run dev` (Vite dev server) for hot reload; CI/production builds go through Bazel.
 
 ## 1. Screens
 

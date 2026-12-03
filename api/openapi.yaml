@@ -1,0 +1,1152 @@
+# HyperMind API contract. Source of truth for the iOS, Android and web clients.
+# Derived from docs/architecture/04-api-spec.md. If the two disagree, this file wins and
+# the document is fixed. Change this file first for any API shape change (AGENTS.md rule 3).
+#
+# Items marked "[OPEN]" are not specified in 04-api-spec.md; the shape shown is a proposal
+# for the API owner (role C) to confirm. They are listed in docs/15-open-decisions.md (D21).
+#
+# Not in this file: POST /internal/embed (04 section 4). It is served by the Python worker,
+# is not public, and is not part of any client contract.
+openapi: 3.1.0
+info:
+  title: HyperMind API
+  version: 0.1.0
+  description: >
+    Rust API for HyperMind. Apps authenticate with a Neon Auth JWT; AI tools (MCP) use a
+    personal token starting with `hm_`. All JSON field names are snake_case, times are
+    ISO 8601 UTC.
+servers:
+  - url: https://{api_host}
+    description: "[OPEN] API host is not decided (docs/15-open-decisions.md D2)."
+    variables:
+      api_host:
+        default: api.example.invalid
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: account
+  - name: items
+  - name: uploads
+  - name: search
+  - name: collections
+  - name: map
+  - name: events
+  - name: tokens
+  - name: mcp
+  - name: health
+
+paths:
+  # ------------------------------------------------------------------ account and team
+  /v1/me:
+    get:
+      tags: [account]
+      operationId: getMe
+      summary: Current user and teams
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, display_name, teams]
+                properties:
+                  user_id: { type: string }
+                  display_name: { type: string }
+                  teams:
+                    type: array
+                    items: { $ref: "#/components/schemas/TeamWithRole" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /v1/teams:
+    post:
+      tags: [account]
+      operationId: createTeam
+      summary: Create a team; the caller becomes owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, display_name]
+              properties:
+                name: { type: string }
+                display_name: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [team]
+                properties:
+                  team: { $ref: "#/components/schemas/TeamWithRole" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /v1/teams/{team_id}/invites:
+    post:
+      tags: [account]
+      operationId: createInvite
+      summary: Create an invite code (team owner only)
+      parameters:
+        - $ref: "#/components/parameters/TeamIdPath"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_in_hours: { type: integer, minimum: 1, default: 72 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expires_at]
+                properties:
+                  code: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/invites/{code}/accept:
+    post:
+      tags: [account]
+      operationId: acceptInvite
+      summary: Join a team with an invite code
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [team]
+                properties:
+                  team: { $ref: "#/components/schemas/TeamWithRole" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/teams/{team_id}/members:
+    get:
+      tags: [account]
+      operationId: listMembers
+      summary: List team members
+      parameters:
+        - $ref: "#/components/parameters/TeamIdPath"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [user_id, display_name, role, joined_at]
+                      properties:
+                        user_id: { type: string }
+                        display_name: { type: string }
+                        role: { $ref: "#/components/schemas/MemberRole" }
+                        joined_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ------------------------------------------------------------------ items
+  /v1/items:
+    post:
+      tags: [items]
+      operationId: createItem
+      summary: Save a URL, upload or text
+      description: >
+        Exactly one of `url`, `upload_id` or `text` is required. The URL is normalised and
+        hashed; if the hash already exists in the team the response is 409 `duplicate`.
+        On success the item is stored with status `queued` and event `item.created` is written.
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: A repeated key within 24 hours returns the original response.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateItemRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: "#/components/schemas/ItemSummary" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Duplicate" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [items]
+      operationId: listItems
+      summary: List items
+      description: >
+        [OPEN] 04 does not define the response envelope; `items` + `next_cursor` is proposed
+        (04 section 1 defines `next_cursor`).
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: types
+          in: query
+          description: Comma-separated item types.
+          schema: { type: string }
+        - name: saved_by
+          in: query
+          schema: { type: string }
+        - name: collection_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ItemStatus" }
+        - name: tag
+          in: query
+          schema: { type: string }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ItemSummary" }
+                  next_cursor: { type: [string, "null"] }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/items/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamHeader"
+      - $ref: "#/components/parameters/IdPath"
+    get:
+      tags: [items]
+      operationId: getItem
+      summary: Item detail
+      description: "[OPEN] 04 does not say whether the detail form is wrapped in `item`; wrapped here for consistency with POST and PATCH."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: "#/components/schemas/ItemDetail" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [items]
+      operationId: updateItem
+      summary: Change note or tags
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: [string, "null"] }
+                tags:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: "#/components/schemas/ItemSummary" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [items]
+      operationId: deleteItem
+      summary: Delete an item (item owner or team owner only)
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/items/{id}/retry:
+    post:
+      tags: [items]
+      operationId: retryItem
+      summary: Re-queue a failed item
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: "#/components/schemas/ItemSummary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/items/{id}/similar:
+    get:
+      tags: [items]
+      operationId: getSimilarItems
+      summary: Nearest items by item-level embedding
+      description: "[OPEN] 04 does not define the response envelope; `items` is proposed."
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - $ref: "#/components/parameters/IdPath"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, default: 10 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ItemSummary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ uploads
+  /v1/uploads:
+    post:
+      tags: [uploads]
+      operationId: createUpload
+      summary: Request a pre-signed upload URL
+      description: >
+        Accepted content types [OPEN, 04 section 3.3]: image/png, image/jpeg, image/webp,
+        image/heic, application/pdf, text/markdown, text/plain. Size limit [OPEN]: default 25 MB.
+        Pre-signed URLs depend on Neon object storage support [VERIFY V4].
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, content_type, size_bytes]
+              properties:
+                filename: { type: string }
+                content_type: { type: string }
+                size_bytes: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_id, upload_url, expires_at, headers]
+                properties:
+                  upload_id: { type: string, format: uuid }
+                  upload_url: { type: string, format: uri, description: Pre-signed PUT URL. }
+                  expires_at: { type: string, format: date-time }
+                  headers:
+                    type: object
+                    description: Headers the client must send with the PUT.
+                    additionalProperties: { type: string }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unsupported" }
+
+  /v1/uploads/{upload_id}/complete:
+    post:
+      tags: [uploads]
+      operationId: completeUpload
+      summary: Confirm the object was uploaded (the API verifies it exists)
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: upload_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [upload_id]
+                properties:
+                  upload_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ search
+  /v1/search:
+    get:
+      tags: [search]
+      operationId: search
+      summary: Hybrid search (vector + full-text, fused with Reciprocal Rank Fusion)
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: mode
+          in: query
+          description: "`text` = chunks only; `image` = CLIP image search only."
+          schema:
+            type: string
+            enum: [all, text, image]
+            default: all
+        - name: types
+          in: query
+          description: Comma-separated item types.
+          schema: { type: string }
+        - name: saved_by
+          in: query
+          schema: { type: string }
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/search/image:
+    post:
+      tags: [search]
+      operationId: searchByImage
+      summary: Image to image search (CLIP). Optional for the hackathon.
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unsupported" }
+
+  # ------------------------------------------------------------------ collections
+  /v1/collections:
+    get:
+      tags: [collections]
+      operationId: listCollections
+      summary: List collections
+      description: "[OPEN] 04 does not define the response; `collections` is proposed."
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [collections]
+                properties:
+                  collections:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [collections]
+      operationId: createCollection
+      summary: Create a collection
+      description: "[OPEN] 04 does not define the response; `201` with the collection is proposed. Names are unique per team."
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Collection" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/collections/{id}/items:
+    post:
+      tags: [collections]
+      operationId: addItemToCollection
+      summary: Add an item to a collection
+      description: "[OPEN] 04 does not define the response; `204` is proposed."
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - $ref: "#/components/parameters/IdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item_id]
+              properties:
+                item_id: { type: string, format: uuid }
+      responses:
+        "204": { description: Added }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/collections/{id}/items/{item_id}:
+    delete:
+      tags: [collections]
+      operationId: removeItemFromCollection
+      summary: Remove an item from a collection
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - $ref: "#/components/parameters/IdPath"
+        - name: item_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ map
+  /v1/map:
+    get:
+      tags: [map]
+      operationId: getMap
+      summary: Map points and clusters
+      description: >
+        Items without coordinates yet (saved after the last map run) are omitted;
+        `pending_count` says how many.
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: types
+          in: query
+          description: Comma-separated item types.
+          schema: { type: string }
+        - name: saved_by
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapResponse" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/map/refresh:
+    post:
+      tags: [map]
+      operationId: refreshMap
+      summary: Request a map recompute now (team owner only)
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      responses:
+        "202": { description: Accepted }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ------------------------------------------------------------------ events (SSE)
+  /v1/events:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live events (Server-Sent Events)
+      description: >
+        Send `Accept: text/event-stream`. Native clients authenticate with the bearer header.
+        Browsers' `EventSource` cannot set headers, so the web app passes `ticket` obtained
+        from `POST /v1/events/ticket`. Clients reconnect with `Last-Event-ID` (the `events.id`);
+        the API replays missed events. Event names and data: `item.created` {item},
+        `item.updated` {item}, `item.deleted` {id}, `map.updated` {map_run_id}, `ping` {} every 25 s.
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - name: ticket
+          in: query
+          required: false
+          description: One-time ticket, valid 60 seconds.
+          schema: { type: string }
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/events/ticket:
+    post:
+      tags: [events]
+      operationId: createEventsTicket
+      summary: Get a one-time ticket for EventSource (valid 60 seconds)
+      description: "[OPEN] 04 does not define the response body; `{ticket}` is proposed."
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ------------------------------------------------------------------ MCP tokens
+  /v1/tokens:
+    get:
+      tags: [tokens]
+      operationId: listTokens
+      summary: List the caller's MCP tokens
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, prefix, created_at, last_used_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        prefix: { type: string, description: First 8 characters of the token. }
+                        created_at: { type: string, format: date-time }
+                        last_used_at: { type: [string, "null"], format: date-time }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [tokens]
+      operationId: createToken
+      summary: Create an MCP token (the full token is shown once)
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, token]
+                properties:
+                  id: { type: string, format: uuid }
+                  token: { type: string, description: "Format `hm_...`. Only its SHA-256 is stored." }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/tokens/{id}:
+    delete:
+      tags: [tokens]
+      operationId: revokeToken
+      summary: Revoke a token (sets revoked_at)
+      parameters:
+        - $ref: "#/components/parameters/TeamHeader"
+        - $ref: "#/components/parameters/IdPath"
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ MCP
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcpPost
+      summary: MCP Streamable HTTP endpoint
+      description: >
+        Model Context Protocol server (docs/06-mcp-and-agents.md). Authenticated with
+        `Authorization: Bearer hm_<token>`; the token determines user and team, so
+        `X-Team-Id` is not used. The MCP transport also uses other HTTP methods on this
+        path as required by the Streamable HTTP specification; the message format is defined
+        by MCP, not by this file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: MCP response (JSON or event stream)
+          content:
+            application/json:
+              schema: { type: object }
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ------------------------------------------------------------------ health
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Process is up
+      security: []
+      responses:
+        "200":
+          description: ok
+          content:
+            text/plain:
+              schema: { type: string, examples: [ok] }
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      summary: Database and worker /internal/embed are reachable
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: Not ready }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Apps: Neon Auth JWT (verified via JWKS, `iss`, `aud`, `exp`; values [VERIFY V2]).
+        AI tools on /mcp: personal token `hm_...`.
+
+  parameters:
+    TeamHeader:
+      name: X-Team-Id
+      in: header
+      required: true
+      description: >
+        Caller's active team. The API checks membership on every request.
+        Not sent to /v1/me, POST /v1/teams and POST /v1/invites/{code}/accept, because the
+        caller may not belong to a team yet ([OPEN] D21).
+      schema: { type: string, format: uuid }
+    TeamIdPath:
+      name: team_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from the previous response's `next_cursor`.
+      schema: { type: string }
+
+  responses:
+    InvalidRequest:
+      description: Malformed body or parameters (`invalid_request`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthenticated:
+      description: Missing, invalid or expired token (`unauthenticated`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Not a member of the team, or token revoked (`forbidden`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Resource does not exist in this team (`not_found`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Duplicate:
+      description: >
+        Same normalised URL already saved in this team (`duplicate`).
+        [OPEN] 04 says "body includes existing_item_id" without the location; placed in `error.details`.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          existing_item_id: { type: string, format: uuid }
+    TooLarge:
+      description: Upload over the size limit (`too_large`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unsupported:
+      description: File type not accepted (`unsupported`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    RateLimited:
+      description: Too many requests (`rate_limited`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Internal:
+      description: Unexpected error, no internals leaked (`internal`)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - unauthenticated
+                - forbidden
+                - not_found
+                - duplicate
+                - too_large
+                - unsupported
+                - rate_limited
+                - internal
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+
+    MemberRole:
+      type: string
+      enum: [owner, member]
+
+    TeamWithRole:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/MemberRole" }
+
+    ItemType:
+      type: string
+      enum: [reel, video, social_post, article, docs, skill, ui_reference, repo, document, page, unknown]
+    ItemStatus:
+      type: string
+      enum: [queued, processing, ready, failed]
+    ExtractionStatus:
+      type: string
+      enum: [full, partial, failed]
+    ChunkKind:
+      type: string
+      enum: [body, transcript, caption, ocr, doc_section, skill_section, metadata]
+    ImageRole:
+      type: string
+      enum: [original, frame, thumbnail]
+
+    SavedBy:
+      type: object
+      required: [user_id, display_name]
+      properties:
+        user_id: { type: string }
+        display_name: { type: string }
+
+    ClusterRef:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+
+    CreateItemRequest:
+      type: object
+      description: Exactly one of `url`, `upload_id`, `text` is required.
+      properties:
+        url: { type: [string, "null"] }
+        upload_id: { type: [string, "null"], format: uuid }
+        text: { type: [string, "null"] }
+        shared_text: { type: [string, "null"], description: Optional text that came with the share. }
+        note: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+        type_hint:
+          oneOf:
+            - $ref: "#/components/schemas/ItemType"
+            - type: "null"
+        collection_id: { type: [string, "null"], format: uuid }
+
+    ItemSummary:
+      type: object
+      required: [id, type, status, extraction_status, tags, saved_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/ItemType" }
+        status: { $ref: "#/components/schemas/ItemStatus" }
+        extraction_status:
+          oneOf:
+            - $ref: "#/components/schemas/ExtractionStatus"
+            - type: "null"
+        title: { type: [string, "null"] }
+        source_domain: { type: [string, "null"] }
+        url: { type: [string, "null"] }
+        thumbnail_url: { type: [string, "null"], description: Signed URL. }
+        summary: { type: [string, "null"] }
+        tags:
+          type: array
+          items: { type: string }
+        saved_by: { $ref: "#/components/schemas/SavedBy" }
+        created_at: { type: string, format: date-time }
+        cluster:
+          oneOf:
+            - $ref: "#/components/schemas/ClusterRef"
+            - type: "null"
+
+    Chunk:
+      type: object
+      required: [id, kind, content]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { $ref: "#/components/schemas/ChunkKind" }
+        heading: { type: [string, "null"] }
+        content: { type: string }
+        start_ms: { type: [integer, "null"] }
+        end_ms: { type: [integer, "null"] }
+
+    ItemImage:
+      type: object
+      required: [id, role, url]
+      properties:
+        id: { type: string, format: uuid }
+        role: { $ref: "#/components/schemas/ImageRole" }
+        url: { type: string, description: Signed URL. }
+        frame_ms: { type: [integer, "null"] }
+        ocr_text: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+
+    CollectionRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    Collection:\n      type: object\n      required: [id, name]\n      properties:\n        id: { type: string, format: uuid }\n        name: { type: string }\n
+    ItemCard:
+      type: object
+      description: Type-specific structured card; fields depend on `kind` (docs/05-ingestion.md).
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [recipe, tool_list, key_points, steps, design, none]
+      additionalProperties: true
+
+    ItemDetail:
+      allOf:
+        - $ref: "#/components/schemas/ItemSummary"
+        - type: object
+          properties:
+            note: { type: [string, "null"] }
+            shared_text: { type: [string, "null"] }
+            author: { type: [string, "null"] }
+            published_at: { type: [string, "null"], format: date-time }
+            duration_ms: { type: [integer, "null"] }
+            card:
+              oneOf:
+                - $ref: "#/components/schemas/ItemCard"
+                - type: "null"
+            error: { type: [string, "null"], description: User-safe last error message. }
+            chunks:
+              type: array
+              items: { $ref: "#/components/schemas/Chunk" }
+            images:
+              type: array
+              items: { $ref: "#/components/schemas/ItemImage" }
+            collections:
+              type: array
+              items: { $ref: "#/components/schemas/CollectionRef" }
+
+    SearchMatch:
+      type: object
+      required: [kind, snippet]
+      properties:
+        kind:
+          type: string
+          enum: [transcript, body, doc_section, skill_section, ocr, image]
+        snippet: { type: string }
+        chunk_id: { type: [integer, "null"], format: int64 }
+        image_id: { type: [string, "null"], format: uuid }
+        start_ms: { type: [integer, "null"] }
+
+    SearchResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [item, score, match]
+            properties:
+              item: { $ref: "#/components/schemas/ItemSummary" }
+              score: { type: number }
+              match: { $ref: "#/components/schemas/SearchMatch" }
+
+    MapResponse:
+      type: object
+      required: [map_run, clusters, points, pending_count]
+      properties:
+        map_run:
+          description: Latest finished map run; null before the first run.
+          oneOf:
+            - type: object
+              required: [id, finished_at, item_count]
+              properties:
+                id: { type: string, format: uuid }
+                finished_at: { type: string, format: date-time }
+                item_count: { type: integer }
+            - type: "null"
+        clusters:
+          type: array
+          items:
+            type: object
+            required: [id, label, keywords, size, center]
+            properties:
+              id: { type: string, format: uuid }
+              label: { type: string }
+              keywords:
+                type: array
+                items: { type: string }
+              size: { type: integer }
+              center:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items: { type: number }
+        points:
+          type: array
+          items:
+            type: object
+            required: [id, x, y, type, title, saved_by]
+            properties:
+              id: { type: string, format: uuid }
+              x: { type: number }
+              y: { type: number }
+              cluster_id: { type: [string, "null"], format: uuid }
+              type: { $ref: "#/components/schemas/ItemType" }
+              title: { type: [string, "null"] }
+              thumbnail_url: { type: [string, "null"] }
+              saved_by: { type: string, description: user_id }
+        pending_count:
+          type: integer
+          description: Items saved after the last map run (no coordinates yet).

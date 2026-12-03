@@ -1,0 +1,10 @@
+# Shared Bazel flags (docs/architecture/11-repo-and-bazel.md sections 6-7).
+# Personal overrides go in user.bazelrc (git-ignored).
+
+# Local disk cache. No remote cache for the hackathon (open item in doc 11 section 7).
+build --disk_cache=~/.cache/bazel-disk
+
+# Show test output only when a test fails.
+test --test_output=errors
+
+try-import %workspace%/user.bazelrc
