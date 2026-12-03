@@ -56,7 +56,7 @@ UMAP produces a different layout on every full run, which is confusing.
 
 | Trigger | Action |
 |---------|--------|
-| ≥ 20 ready items and no map yet | First full run |
+| ≥ 5 ready items and no map yet (`MAP_MIN_ITEMS`; was 20, lowered 2026-12-03 so small teams get a map) | First full run |
 | New ready item | Incremental placement (nearest neighbours) |
 | New items > 20 % of mapped items | Full run |
 | `POST /v1/map/refresh` | Full run |

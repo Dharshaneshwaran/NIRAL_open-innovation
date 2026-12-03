@@ -25,8 +25,9 @@ from qdrant_client import QdrantClient, models
 log = logging.getLogger("hypermind.map")
 
 ITEMS = "items_v1"
-# D12: first run after N items (doc default 20), full rerun when new items exceed 20 %.
-MIN_ITEMS = int(os.environ.get("MAP_MIN_ITEMS", "20"))
+# First run after N ready items. Doc 10 said 20; lowered to 5 on 2026-12-03 so small teams (and the
+# demo) get a map early. Full rerun when ready items exceed the last run by 20 %.
+MIN_ITEMS = int(os.environ.get("MAP_MIN_ITEMS", "5"))
 RERUN_GROWTH = 0.2
 STOPWORDS = set("""a an and are as at be by for from has have how in is it its of on or that the this to was
 were will with you your we our can not but all any more most use using used new one two also into than
@@ -138,6 +139,47 @@ def run(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str) -> dict:
                      (team_id, json.dumps({"map_run_id": str(run_id)})))
     return {"map_run_id": str(run_id), "items": len(ids), "clusters": len(cluster_ids),
             "noise": int((labels < 0).sum()), "labels": [names.get(c) for c in sorted(cluster_ids)]}
+
+
+NEIGHBOURS = 5
+JITTER = 0.03  # in map units (the map spans about -1..1)
+
+
+def place_new(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str, item_id: str,
+              rng: np.random.Generator | None = None) -> dict | None:
+    """Doc 10 section 3: put a new item at the mean position of its 5 nearest mapped items, with a
+    small jitter, in their most common cluster. Returns the placement, or None (no map yet, no
+    mapped neighbours, or the item is already placed)."""
+    rng = rng or np.random.default_rng()
+    hits = qdrant.query_points(ITEMS, query=item_id, using="text", query_filter=team_filter(team_id),
+                               limit=NEIGHBOURS * 4, with_payload=False).points
+    ids = [str(h.id) for h in hits if str(h.id) != item_id]
+    if not ids:
+        return None
+    rows = conn.execute(
+        "SELECT id::text, map_x, map_y, cluster_id::text FROM items "
+        "WHERE team_id = %s AND id = ANY(%s::uuid[]) AND map_x IS NOT NULL AND map_y IS NOT NULL",
+        (team_id, ids)).fetchall()
+    by_id = {r["id"]: r for r in rows}
+    near = [by_id[i] for i in ids if i in by_id][:NEIGHBOURS]  # keep Qdrant's similarity order
+    if not near:
+        return None
+    x = float(np.mean([r["map_x"] for r in near]) + rng.normal(0, JITTER))
+    y = float(np.mean([r["map_y"] for r in near]) + rng.normal(0, JITTER))
+    clusters = Counter(r["cluster_id"] for r in near if r["cluster_id"])
+    cluster = clusters.most_common(1)[0][0] if clusters else None
+    with conn.transaction():
+        placed = conn.execute(
+            "UPDATE items SET map_x = %s, map_y = %s, cluster_id = %s "
+            "WHERE id = %s AND team_id = %s AND map_x IS NULL RETURNING id",
+            (x, y, cluster, item_id, team_id)).fetchone()
+        if not placed:
+            return None
+        if cluster:
+            conn.execute("UPDATE clusters SET size = size + 1 WHERE id = %s AND team_id = %s", (cluster, team_id))
+        conn.execute("INSERT INTO events (team_id, kind, payload) VALUES (%s, 'map.updated', %s)",
+                     (team_id, json.dumps({"placed_item_id": item_id})))
+    return {"x": x, "y": y, "cluster_id": cluster, "neighbours": len(near)}
 
 
 def due(conn: psycopg.Connection) -> list[str]:

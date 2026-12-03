@@ -273,6 +273,7 @@ def process_one(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedd
         else:
             n = store(conn, qdrant, embedder, item, ex, final_norm)
             log.info("item %s ready: %s, %d chunks, %s", item_id, ex.item_type, n, ex.extraction_status)
+            place_on_map(conn, qdrant, str(item["team_id"]), item_id)
     except UnsupportedType as e:
         fail(conn, item, str(e), retry=False)
     except FetchError as e:
@@ -286,6 +287,18 @@ def process_one(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedd
         if ex is not None and ex.workdir:
             media.cleanup(ex.workdir)
     return item_id
+
+
+def place_on_map(conn: psycopg.Connection, qdrant: QdrantClient, team: str, item_id: str) -> None:
+    """New ready item: show it on the team map right away (nearest neighbours, doc 10 section 3)."""
+    from hypermind_worker import map as team_map
+
+    try:
+        placed = team_map.place_new(conn, qdrant, team, item_id)
+        if placed:
+            log.info("item %s placed on map: %s", item_id, placed)
+    except Exception:  # the item is ready either way; the next full map run places it
+        log.exception("placing item %s on the map failed", item_id)
 
 
 def refresh_maps(conn: psycopg.Connection, qdrant: QdrantClient) -> None:

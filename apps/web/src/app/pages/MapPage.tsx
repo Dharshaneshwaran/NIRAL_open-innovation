@@ -41,7 +41,7 @@ export function MapPage() {
   if (!d.map_run || d.points.length === 0) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        No map yet. The map is built once the team has 20 ready items ({d.pending_count} waiting).
+        No map yet. The map is built once the team has 5 ready items; it can take a minute after that.
       </div>
     )
   }
