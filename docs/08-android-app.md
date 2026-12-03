@@ -16,29 +16,15 @@ Min/target SDK [OPEN: decide].
 
 ## 2. Share target
 
-`AndroidManifest.xml` declares `ShareActivity` with intent filters:
+`AndroidManifest.xml` declares the launcher `MainActivity` as a text share target for `ACTION_SEND` and `ACTION_SEND_MULTIPLE` (`text/plain`). It runs as `singleTop` so new shares are delivered through `onNewIntent` if HyperMind is already open.
 
 ```xml
-<activity android:name=".share.ShareActivity"
-          android:exported="true"
-          android:theme="@style/Theme.HyperMind.Translucent">
-  <intent-filter>
-    <action android:name="android.intent.action.SEND" />
-    <category android:name="android.intent.category.DEFAULT" />
-    <data android:mimeType="text/plain" />
-  </intent-filter>
+<activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
   <intent-filter>
     <action android:name="android.intent.action.SEND" />
     <action android:name="android.intent.action.SEND_MULTIPLE" />
     <category android:name="android.intent.category.DEFAULT" />
-    <data android:mimeType="image/*" />
-  </intent-filter>
-  <intent-filter>
-    <action android:name="android.intent.action.SEND" />
-    <category android:name="android.intent.category.DEFAULT" />
-    <data android:mimeType="application/pdf" />
-    <data android:mimeType="text/markdown" />
-    <data android:mimeType="application/octet-stream" />
+    <data android:mimeType="text/plain" />
   </intent-filter>
 </activity>
 ```
@@ -47,13 +33,12 @@ Behaviour:
 1. Read `Intent.EXTRA_TEXT` (often "post text + URL" from social apps), `EXTRA_SUBJECT`,
    and `EXTRA_STREAM` (URIs for images/files).
 2. Extract the first URL from the text; send the rest as `shared_text`.
-3. Show a bottom sheet: preview, note, tags, "This is a skill" toggle, Save.
+3. Open the Save screen with the shared content prefilled for review, plus note and tags fields.
 4. Send in a `WorkManager` job so saving survives the activity closing and retries when
    offline [OPEN: WorkManager vs simple coroutine — WorkManager recommended].
 5. Toast "Saved" / "Already saved by X".
 
-Markdown files are often shared as `application/octet-stream` or `text/plain`; the file
-name extension decides.
+Images and files are not registered as share targets until the backend upload flow is available. Markdown files may arrive as `text/plain`; they can currently be saved as text, but skill classification is not yet implemented in the Android UI.
 
 ## 3. Screens
 

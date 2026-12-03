@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -63,14 +64,28 @@ private val Worker = Executors.newSingleThreadExecutor()
 private val MainThread = Handler(Looper.getMainLooper())
 
 class MainActivity : ComponentActivity() {
+    private var incomingShare by mutableStateOf<SharedContent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { HyperMindApp() }
+        incomingShare = readSharedContent(intent)
+        setContent {
+            HyperMindApp(
+                incomingShare = incomingShare,
+                onShareConsumed = { incomingShare = null },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingShare = readSharedContent(intent)
     }
 }
 
 @Composable
-fun HyperMindApp() {
+fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Unit = {}) {
     val defaultApiAddress = remember { defaultApiBaseUrl() }
     var baseUrl by remember { mutableStateOf(defaultApiAddress) }
     var token by remember { mutableStateOf("") }
@@ -82,7 +97,7 @@ fun HyperMindApp() {
     var busy by remember { mutableStateOf(false) }
     var loadingItems by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
-    var selectedTab by remember { mutableStateOf("Library") }
+    var selectedTab by remember(incomingShare) { mutableStateOf(if (incomingShare != null) "Save" else "Library") }
     val libraryItems = remember { mutableStateListOf<SavedItem>() }
 
     fun signOut() {
@@ -160,6 +175,7 @@ fun HyperMindApp() {
                     },
                     onSignOut = ::signOut,
                     onRefresh = { refreshKey++ },
+                    incomingShare = incomingShare,
                     onSave = { input ->
                         val selected = activeTeam
                         if (selected != null) {
@@ -173,6 +189,7 @@ fun HyperMindApp() {
                                     result.onSuccess {
                                         notice = "Saved. Processing has started."
                                         selectedTab = "Library"
+                                        onShareConsumed()
                                         refreshKey++
                                     }.onFailure { error = it.message ?: "Could not save this item." }
                                 }
@@ -289,6 +306,7 @@ private fun LibraryAndSaveScreen(
     onTeamChange: (Team) -> Unit,
     onSignOut: () -> Unit,
     onRefresh: () -> Unit,
+    incomingShare: SharedContent?,
     onSave: (SaveInput) -> Unit,
 ) {
     Scaffold(containerColor = Canvas) { contentPadding ->
@@ -328,7 +346,7 @@ private fun LibraryAndSaveScreen(
                 if (activeTeam == null) {
                     Text("Select or join a team before saving items.", color = Muted)
                 } else {
-                    SaveForm(busy = busy, onSave = onSave)
+                    SaveForm(busy = busy, incomingShare = incomingShare, onSave = onSave)
                 }
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -374,23 +392,38 @@ private fun TeamPicker(teams: List<Team>, activeTeam: Team?, onTeamChange: (Team
 }
 
 @Composable
-private fun SaveForm(busy: Boolean, onSave: (SaveInput) -> Unit) {
-    var url by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
+private fun SaveForm(busy: Boolean, incomingShare: SharedContent?, onSave: (SaveInput) -> Unit) {
+    var url by remember(incomingShare) { mutableStateOf(incomingShare?.url.orEmpty()) }
+    var text by remember(incomingShare) { mutableStateOf(incomingShare?.text.orEmpty()) }
+    var sharedText by remember(incomingShare) { mutableStateOf(incomingShare?.sharedText.orEmpty()) }
     var note by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Save a link or a text note", style = MaterialTheme.typography.titleLarge, color = Ink, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (incomingShare != null) "Review what you shared" else "Save a link or a text note",
+            style = MaterialTheme.typography.titleLarge,
+            color = Ink,
+            fontWeight = FontWeight.SemiBold,
+        )
         OutlinedTextField(value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Link (optional)") }, singleLine = true)
         OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Text note (optional)") }, minLines = 3)
+        if (url.isNotBlank() || sharedText.isNotBlank()) {
+            OutlinedTextField(
+                value = sharedText,
+                onValueChange = { sharedText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Text shared with the link (optional)") },
+                minLines = 2,
+            )
+        }
         OutlinedTextField(value = note, onValueChange = { note = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Why it matters (optional)") }, singleLine = true)
         OutlinedTextField(value = tags, onValueChange = { tags = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Tags, separated by commas") }, singleLine = true)
-        Text("Uploads and screenshots are not available yet. Save one link or one text note at a time.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("Shared links and text are supported. Images and files can be added after backend uploads are available.", color = Muted, style = MaterialTheme.typography.bodySmall)
         Button(
             onClick = {
                 val parsedTags = tags.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }.distinct().take(20)
                 onSave(
-                    if (url.isNotBlank()) SaveInput(url = url.trim(), note = note.trim(), tags = parsedTags)
+                    if (url.isNotBlank()) SaveInput(url = url.trim(), sharedText = sharedText.trim(), note = note.trim(), tags = parsedTags)
                     else SaveInput(text = text.trim(), note = note.trim(), tags = parsedTags),
                 )
             },
