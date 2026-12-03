@@ -33,6 +33,10 @@ use crate::{
 
 const MAX_CALLS_PER_MINUTE: u32 = 120; // 04 section 5
 const LOG_INPUT_CHARS: usize = 500; // 06 section 6
+const MIN_RELATIVE_SCORE: f64 = 0.5;
+/// Measured on team root, 2026-12-03 (granite-small, cosine): relevant docs scored 0.86-0.91 for
+/// a Next.js task, unrelated articles about 0.77 and unrelated reels lower. Recheck with V28.
+const MIN_SIMILARITY: f32 = 0.78;
 
 /// Who is calling, resolved from the token by `auth_layer` for every request.
 #[derive(Clone, Debug)]
@@ -342,12 +346,15 @@ impl HyperMindMcp {
         q: &str,
         types: Vec<String>,
         limit: u64,
+        strict: bool,
     ) -> Result<Vec<SearchResult>, McpError> {
+        // strict (references): meaning only, plus a relative cut-off, because keyword hits on common
+        // words ("page", "build") pulled in unrelated reels. Docs and skills keep keyword search.
         let q = q.trim();
         if q.is_empty() || q.chars().count() > 500 {
             return Err(bad("query must be 1-500 characters"));
         }
-        search_core(
+        let mut hits = search_core(
             &self.st,
             team,
             &SearchQuery {
@@ -358,10 +365,19 @@ impl HyperMindMcp {
                 saved_by: None,
                 since: None,
                 limit,
+                min_similarity: Some(MIN_SIMILARITY),
+                keyword: !strict,
             },
         )
         .await
-        .map_err(internal)
+        .map_err(internal)?;
+        // Relevance cut-off on the fused score: keep hits within half of the best one, so agents are
+        // not handed long tails of weak matches.
+        if strict {
+            let best = hits.first().map_or(0.0, |h| h.score);
+            hits.retain(|h| h.score >= best * MIN_RELATIVE_SCORE);
+        }
+        Ok(hits)
     }
 
     async fn log(
@@ -424,7 +440,9 @@ impl HyperMindMcp {
         task: &str,
         limit: u64,
     ) -> Result<Vec<ItemDetail>, McpError> {
-        let hits = self.search(team, task, vec!["skill".into()], limit).await?;
+        let hits = self
+            .search(team, task, vec!["skill".into()], limit, false)
+            .await?;
         let mut out = Vec::new();
         for h in hits {
             out.push(
@@ -452,7 +470,7 @@ impl HyperMindMcp {
             Some(l) if !l.trim().is_empty() => format!("{} {topic}", l.trim()),
             _ => topic.to_string(),
         };
-        let mut hits = self.search(team, &q, types, 20).await?;
+        let mut hits = self.search(team, &q, types, 20, false).await?;
         if let Some(lib) = library
             .map(|l| l.trim().to_lowercase())
             .filter(|l| !l.is_empty())
@@ -501,12 +519,13 @@ impl HyperMindMcp {
             let mut count = 0;
 
             let libs: Vec<Option<&str>> = if a.libraries.is_empty() { vec![None] } else { a.libraries.iter().map(|l| Some(l.as_str())).collect() };
-            let ref_types = vec!["ui_reference".into(), "reel".into(), "social_post".into(), "article".into()];
+            // Doc 06 section 3.1: references are what find_references returns by default.
+            let ref_types = vec!["ui_reference".into(), "reel".into(), "social_post".into()];
             // The three lookups are independent; run them concurrently.
             let (skills, docs_per_lib, refs) = tokio::try_join!(
                 self.skills(team, &a.task, 1),
                 futures_util::future::try_join_all(libs.iter().map(|lib| self.docs(team, *lib, &a.task, 3, false))),
-                self.search(team, &a.task, ref_types, 5),
+                self.search(team, &a.task, ref_types, 5, true),
             )?;
             out.push_str("\n## Skill to follow\n");
             match skills.first() {
@@ -523,6 +542,7 @@ impl HyperMindMcp {
 
             out.push_str("\n## Documentation (saved by your team)\n");
             let mut docs_found = false;
+            let mut shown = std::collections::HashSet::new(); // a page can match several libraries
             for (lib, found) in libs.iter().zip(docs_per_lib) {
                 if found.is_empty() {
                     missing.push(match lib {
@@ -533,6 +553,9 @@ impl HyperMindMcp {
                 for (h, d) in found {
                     if out.len() > budget {
                         break;
+                    }
+                    if !shown.insert(h.matched.chunk_id) {
+                        continue;
                     }
                     let text = chunk_text(&d, h.matched.chunk_id).unwrap_or_else(|| h.matched.snippet.clone());
                     out.push_str(&format!("{}\n{}\n", source_line(&d), untrusted(d.summary.id, "docs", &text)));
@@ -692,7 +715,13 @@ impl HyperMindMcp {
             });
             types_ok(&types)?;
             let hits = self
-                .search(team, &a.query, types, a.limit.unwrap_or(8).clamp(1, 20))
+                .search(
+                    team,
+                    &a.query,
+                    types,
+                    a.limit.unwrap_or(8).clamp(1, 20),
+                    true,
+                )
                 .await?;
             Ok(format_results(&hits, &a.query))
         })
@@ -714,7 +743,7 @@ impl HyperMindMcp {
             let types = a.types.clone().unwrap_or_default();
             types_ok(&types)?;
             let hits = self
-                .search(team, &a.q, types, a.limit.unwrap_or(10).clamp(1, 20))
+                .search(team, &a.q, types, a.limit.unwrap_or(10).clamp(1, 20), false)
                 .await?;
             Ok(format_results(&hits, &a.q))
         })

@@ -24,6 +24,8 @@ skill returned as `trust="team-skill"`, docs as `trust="untrusted"`, missing lib
 (12 section 4). Rate limit: 120 calls per token per minute (in memory). Client configs and the rule
 file are in `tools/agent-config/`. Skills can be saved as text with `type_hint: "skill"` until uploads exist.
 
+**Relevance (2026-12-03):** MCP searches keep only dense matches with cosine similarity >= 0.78 (measured on team root: relevant docs 0.86-0.91, unrelated articles about 0.77). References use meaning only (no keyword prefetch) and keep hits within half of the best fused score; docs and skills keep keyword search. Docs found for several libraries are shown once. Tune with V28.
+
 ## 2. Authentication
 
 - Each member creates a personal token in the web app (`POST /v1/tokens`), e.g. named

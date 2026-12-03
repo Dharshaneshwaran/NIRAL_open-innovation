@@ -225,6 +225,8 @@ pub async fn search(
             saved_by: p.saved_by,
             since,
             limit,
+            min_similarity: None,
+            keyword: true,
         },
     )
     .await?;
@@ -240,6 +242,10 @@ pub struct SearchQuery {
     pub saved_by: Option<String>,
     pub since: Option<i64>,
     pub limit: u64,
+    /// Minimum cosine similarity for the dense (meaning) prefetch. None = no minimum.
+    pub min_similarity: Option<f32>,
+    /// Also run the BM25 keyword prefetch (true for normal search).
+    pub keyword: bool,
 }
 
 /// Hybrid search for one team: Qdrant (always team-filtered), then Neon by id and team.
@@ -267,29 +273,37 @@ pub async fn search_core(
         let res = st
             .qdrant
             .query(
-                QueryPointsBuilder::new(CHUNKS)
-                    .add_prefetch(
-                        PrefetchQueryBuilder::default()
-                            .query(v)
-                            .using("text")
-                            .filter(filter.clone())
-                            .limit(PREFETCH),
-                    )
-                    .add_prefetch(
-                        PrefetchQueryBuilder::default()
-                            .query(QQuery::new_text(q))
-                            .using("text")
-                            .filter(filter.clone())
-                            .limit(PREFETCH),
-                    )
-                    .query(Fusion::Rrf)
-                    .filter(filter.clone())
-                    .limit(100)
-                    .with_payload(PayloadIncludeSelector::from(vec![
-                        "item_id".to_string(),
-                        "kind".to_string(),
-                        "start_ms".to_string(),
-                    ])),
+                {
+                    let dense = PrefetchQueryBuilder::default()
+                        .query(v)
+                        .using("text")
+                        .filter(filter.clone())
+                        .limit(PREFETCH);
+                    let dense = match sq.min_similarity {
+                        Some(m) => dense.score_threshold(m),
+                        None => dense,
+                    };
+                    let b = QueryPointsBuilder::new(CHUNKS).add_prefetch(dense);
+                    if sq.keyword {
+                        b.add_prefetch(
+                            PrefetchQueryBuilder::default()
+                                .query(QQuery::new_text(q))
+                                .using("text")
+                                .filter(filter.clone())
+                                .limit(PREFETCH),
+                        )
+                    } else {
+                        b
+                    }
+                }
+                .query(Fusion::Rrf)
+                .filter(filter.clone())
+                .limit(100)
+                .with_payload(PayloadIncludeSelector::from(vec![
+                    "item_id".to_string(),
+                    "kind".to_string(),
+                    "start_ms".to_string(),
+                ])),
             )
             .await
             .map_err(ApiError::internal)?;
