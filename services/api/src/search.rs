@@ -38,6 +38,9 @@ const ITEM_TYPES: &[&str] = &[
     "unknown",
 ];
 const RRF_K: f64 = 60.0;
+/// SigLIP text-to-frame cosine, measured on team root 2026-12-03: frames that match the query
+/// scored 0.09-0.12, unrelated frames 0.02-0.07. Without a floor every query returned reel frames.
+const MIN_IMAGE_SIMILARITY: f32 = 0.08;
 const PREFETCH: u64 = 50;
 const MAX_Q: usize = 500;
 
@@ -320,6 +323,7 @@ pub async fn search_core(
                     .query(v)
                     .using("image")
                     .filter(filter.clone())
+                    .score_threshold(MIN_IMAGE_SIMILARITY)
                     .limit(PREFETCH)
                     .with_payload(PayloadIncludeSelector::from(vec![
                         "item_id".to_string(),
