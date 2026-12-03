@@ -1,0 +1,66 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from './client'
+import type { ItemDetail, ItemList, ItemSummary, ItemType, Me, SearchResult, TeamWithRole } from './types'
+
+export const useMe = (enabled = true) =>
+  useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/v1/me', { team: false }), enabled, retry: false })
+
+export function useCreateTeam() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; display_name: string }) =>
+      api<{ team: TeamWithRole }>('/v1/teams', { method: 'POST', team: false, body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['me'] }),
+  })
+}
+
+export type LibraryFilter = { types: ItemType[]; status: string | null }
+
+/** Library: newest first. Polls every 3 s while anything is still queued or processing. */
+export function useItems(team: string, filter: LibraryFilter) {
+  return useInfiniteQuery({
+    queryKey: ['items', team, filter],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams({ limit: '30' })
+      if (filter.types.length) p.set('types', filter.types.join(','))
+      if (filter.status) p.set('status', filter.status)
+      if (pageParam) p.set('cursor', pageParam)
+      return api<ItemList>(`/v1/items?${p}`)
+    },
+    getNextPageParam: last => last.next_cursor,
+    refetchInterval: q =>
+      q.state.data?.pages.some(pg => pg.items.some(i => i.status === 'queued' || i.status === 'processing')) ? 3000 : false,
+  })
+}
+
+export const useItem = (team: string, id: string) =>
+  useQuery({
+    queryKey: ['item', team, id],
+    queryFn: () => api<{ item: ItemDetail }>(`/v1/items/${id}`).then(r => r.item),
+    refetchInterval: q => (q.state.data && ['queued', 'processing'].includes(q.state.data.status) ? 3000 : false),
+  })
+
+export type SaveInput = { url?: string; text?: string; note?: string; tags?: string[]; type_hint?: ItemType }
+
+export function useSaveItem() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: SaveInput) => api<{ item: ItemSummary }>('/v1/items', { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['items'] }),
+  })
+}
+
+export type SearchMode = 'all' | 'text' | 'image'
+
+export const useSearch = (team: string, q: string, mode: SearchMode, types: ItemType[]) =>
+  useQuery({
+    queryKey: ['search', team, q, mode, types],
+    enabled: q.trim().length > 0,
+    queryFn: () => {
+      const p = new URLSearchParams({ q, mode, limit: '20' })
+      if (types.length) p.set('types', types.join(','))
+      return api<{ results: SearchResult[] }>(`/v1/search?${p}`).then(r => r.results)
+    },
+    staleTime: 60_000,
+  })

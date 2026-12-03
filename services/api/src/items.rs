@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
@@ -381,4 +381,110 @@ pub async fn get_item(
             collections,
         },
     }))
+}
+
+#[derive(Deserialize)]
+pub struct ListParams {
+    types: Option<String>,
+    saved_by: Option<String>,
+    collection_id: Option<Uuid>,
+    status: Option<String>,
+    tag: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ItemList {
+    items: Vec<ItemSummary>,
+    next_cursor: Option<String>,
+}
+
+/// Cursor = "<created_at RFC 3339>_<id>" of the last item on the page (newest first).
+fn parse_cursor(c: &str) -> Result<(DateTime<Utc>, Uuid), ApiError> {
+    let bad = || ApiError::invalid("invalid cursor");
+    let (ts, id) = c.rsplit_once('_').ok_or_else(bad)?;
+    let ts = DateTime::parse_from_rfc3339(ts)
+        .map_err(|_| bad())?
+        .with_timezone(&Utc);
+    Ok((ts, Uuid::parse_str(id).map_err(|_| bad())?))
+}
+
+/// `GET /v1/items`: the team's library, newest first, cursor-paginated (04 section 1).
+pub async fn list_items(
+    State(st): State<AppState>,
+    ctx: TeamCtx,
+    Query(p): Query<ListParams>,
+) -> Result<Json<ItemList>, ApiError> {
+    let limit = p.limit.unwrap_or(30);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1-100"));
+    }
+    let types: Option<Vec<String>> = p.types.as_deref().map(|t| {
+        t.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+    if let Some(ts) = &types
+        && ts.iter().any(|t| !ITEM_TYPES.contains(&t.as_str()))
+    {
+        return Err(ApiError::invalid("unknown item type in types"));
+    }
+    if let Some(s) = &p.status
+        && !["queued", "processing", "ready", "failed"].contains(&s.as_str())
+    {
+        return Err(ApiError::invalid("unknown status"));
+    }
+    let cursor = p.cursor.as_deref().map(parse_cursor).transpose()?;
+    let rows: Vec<SummaryRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SUMMARY_SELECT}
+          WHERE i.team_id = $1
+            AND ($2::text[] IS NULL OR i.type::text = ANY($2))
+            AND ($3::text IS NULL OR i.saved_by = $3)
+            AND ($4::text IS NULL OR i.status::text = $4)
+            AND ($5::text IS NULL OR $5 = ANY(i.tags))
+            AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM collection_items ci JOIN collections cc ON cc.id = ci.collection_id
+                                              WHERE ci.item_id = i.id AND cc.id = $6 AND cc.team_id = $1))
+            AND ($7::timestamptz IS NULL OR (i.created_at, i.id) < ($7, $8))
+          ORDER BY i.created_at DESC, i.id DESC
+          LIMIT $9"
+    )))
+    .bind(ctx.team_id)
+    .bind(&types)
+    .bind(&p.saved_by)
+    .bind(&p.status)
+    .bind(&p.tag)
+    .bind(p.collection_id)
+    .bind(cursor.map(|c| c.0))
+    .bind(cursor.map(|c| c.1))
+    .bind(limit + 1)
+    .fetch_all(&st.db)
+    .await?;
+    let mut items: Vec<ItemSummary> = rows.into_iter().map(Into::into).collect();
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        items
+            .last()
+            .map(|i| format!("{}_{}", i.created_at.to_rfc3339(), i.id))
+    } else {
+        None
+    };
+    Ok(Json(ItemList { items, next_cursor }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cursor;
+
+    #[test]
+    fn cursor_round_trip() {
+        let id = uuid::Uuid::from_u128(7);
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-12-03T10:00:00.123456+00:00")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let (t2, id2) = parse_cursor(&format!("{}_{}", ts.to_rfc3339(), id)).unwrap();
+        assert_eq!((t2, id2), (ts, id));
+        assert!(parse_cursor("nope").is_err());
+    }
 }

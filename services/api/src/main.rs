@@ -1,5 +1,6 @@
 //! HyperMind Rust API (docs/architecture/04-api-spec.md, api/openapi.yaml).
 
+mod account;
 mod auth;
 mod error;
 mod items;
@@ -34,7 +35,9 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/v1/items", post(items::create_item))
+        .route("/v1/me", get(account::me))
+        .route("/v1/teams", post(account::create_team))
+        .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
         .route("/v1/search", get(search::search))
         .with_state(state)

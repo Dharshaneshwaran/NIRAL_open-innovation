@@ -1,0 +1,94 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import { ApiError, session } from '@/api/client'
+import { useMe } from '@/api/hooks'
+import { Button } from '@/components/ui/button'
+import { ErrorNotice } from './components/common'
+import { Shell } from './components/Shell'
+import { ItemPage } from './pages/ItemPage'
+import { LibraryPage } from './pages/LibraryPage'
+import { SavePage } from './pages/SavePage'
+import { SearchPage } from './pages/SearchPage'
+import { SignInPage } from './pages/SignInPage'
+import { TeamSetupPage } from './pages/TeamSetupPage'
+import { SessionContext, type AppSession } from './session'
+
+function NotFoundPage() {
+  return (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+      <h1 className="text-2xl font-semibold">Page not found</h1>
+      <Button asChild>
+        <Link to="/" className="no-underline">Back to library</Link>
+      </Button>
+    </div>
+  )
+}
+
+function Gate() {
+  const [signedIn, setSignedIn] = useState(() => !!session.token())
+  const [teamId, setTeamId] = useState(() => session.team())
+  const me = useMe(signedIn)
+
+  const signOut = () => {
+    session.clear()
+    setSignedIn(false)
+    setTeamId(null)
+  }
+
+  const value = useMemo<AppSession | null>(() => {
+    if (!me.data || me.data.teams.length === 0) return null
+    const team = me.data.teams.find(t => t.id === teamId) ?? me.data.teams[0]
+    session.setTeam(team.id)
+    return {
+      me: me.data,
+      team,
+      setTeam: id => {
+        session.setTeam(id)
+        setTeamId(id)
+      },
+      signOut,
+    }
+  }, [me.data, teamId])
+
+  if (!signedIn || (me.error instanceof ApiError && me.error.status === 401)) {
+    return <SignInPage onSignedIn={() => { setSignedIn(true); void me.refetch() }} />
+  }
+  if (me.isPending) {
+    return (
+      <div className="nav-canvas grid min-h-dvh place-items-center">
+        <Loader2 className="size-6 animate-spin text-nav-icon" aria-label="Loading" />
+      </div>
+    )
+  }
+  if (me.error) return <div className="p-6"><ErrorNotice error={me.error} /></div>
+  if (!value) return <TeamSetupPage onSignOut={signOut} />
+
+  return (
+    <SessionContext.Provider value={value}>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<LibraryPage />} />
+          <Route path="save" element={<SavePage />} />
+          <Route path="search" element={<SearchPage />} />
+          <Route path="items/:id" element={<ItemPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </SessionContext.Provider>
+  )
+}
+
+export function App() {
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } } }),
+  )
+  return (
+    <QueryClientProvider client={client}>
+      <BrowserRouter>
+        <Gate />
+      </BrowserRouter>
+    </QueryClientProvider>
+  )
+}

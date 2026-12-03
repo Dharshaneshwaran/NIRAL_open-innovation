@@ -1,0 +1,118 @@
+/*
+ * HyperMind web theme. Visual language taken from the team's TMM workspace
+ * (D:\TMM\TMM\apps\web\src\styles\tailwind.css, `.nav-theme`): white surfaces with hairline
+ * borders on a grid canvas, near-black ink as the one accent, colour only where it carries
+ * meaning (green ready, amber processing, red failed).
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+:root {
+  --radius: 0.65rem;
+  --background: #f6f6f6;
+  --foreground: #262626;
+  --card: #ffffff;
+  --card-foreground: #262626;
+  --primary: #1c1c1c;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f4;
+  --secondary-foreground: #1c1c1c;
+  --muted: #f4f4f4;
+  --muted-foreground: #6b6b6b;
+  --accent: #f4f4f4;
+  --accent-foreground: #1c1c1c;
+  --destructive: #e82646;
+  --destructive-foreground: #ffffff;
+  --success: #16a34a;
+  --success-soft: #ecfdf3;
+  --warning: #b45309;
+  --warning-soft: #fef8ea;
+  --border: #ececec;
+  --input: #ececec;
+  --ring: #1c1c1c;
+
+  --nav-canvas: #f6f6f6;
+  --nav-surface: #ffffff;
+  --nav-foreground: #262626;
+  --nav-muted: #8c8c8c;
+  --nav-muted-strong: #6b6b6b;
+  --nav-hover: #f4f4f4;
+  --nav-active: #eeeeee;
+  --nav-border: #ececec;
+  --nav-icon: #4f4f4f;
+  --nav-icon-active: #1d1d1d;
+  --nav-ink: #1c1c1c;
+}
+
+@theme inline {
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-nav-canvas: var(--nav-canvas);
+  --color-nav-surface: var(--nav-surface);
+  --color-nav-foreground: var(--nav-foreground);
+  --color-nav-muted: var(--nav-muted);
+  --color-nav-muted-strong: var(--nav-muted-strong);
+  --color-nav-hover: var(--nav-hover);
+  --color-nav-active: var(--nav-active);
+  --color-nav-border: var(--nav-border);
+  --color-nav-icon: var(--nav-icon);
+  --color-nav-icon-active: var(--nav-icon-active);
+  --color-nav-ink: var(--nav-ink);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  /* Grid canvas behind the floating panels (TMM `.nav-canvas`). */
+  .nav-canvas {
+    background-color: var(--nav-canvas);
+    background-image:
+      linear-gradient(to right, rgba(17, 17, 17, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(17, 17, 17, 0.035) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
