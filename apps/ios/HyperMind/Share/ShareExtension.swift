@@ -35,28 +35,116 @@ final class ShareComposerModel: ObservableObject {
         loadInput()
     }
 
+    /// Text the host app sent with the share (e.g. "Check this out <link>"), sent as `shared_text`
+    /// (docs/07-ios-app.md section 4).
+    private var sharedText: String?
+
+    /// Reads the shared input. Social apps (Instagram, X, Threads) often send several attachments,
+    /// for example a preview image and the link, so every attachment is checked, not only the first.
+    /// Order: web link, then text, then a file or image.
     private func loadInput() {
         let items = context?.inputItems as? [NSExtensionItem] ?? []
-        guard let provider = items.compactMap(\.attachments).flatMap({ $0 }).first else { return }
-        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] item, _ in
+        let providers = items.flatMap { $0.attachments ?? [] }
+        // Some apps put the text (with the link) on the item itself instead of an attachment.
+        let itemText = items
+            .compactMap { $0.attributedContentText?.string }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        if let provider = providers.first(where: {
+            $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+                && !$0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }) {
+            loadText(from: provider, identifier: UTType.url.identifier, fallback: itemText)
+        } else if let provider = providers.first(where: {
+            $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+        }) {
+            loadText(from: provider, identifier: UTType.plainText.identifier, fallback: itemText)
+        } else if let match = firstFile(in: providers) {
+            let (provider, identifier) = match
+            provider.loadItem(forTypeIdentifier: identifier, options: nil) { [weak self] item, error in
+                let message = error?.localizedDescription
                 Task { @MainActor in
-                    if let url = item as? URL { self?.content = url.absoluteString }
-                    else if let value = item as? String { self?.content = value }
+                    if let message, item == nil {
+                        self?.status = "Could not read the shared file: \(message)"
+                    } else {
+                        self?.readAttachment(item, identifier: identifier)
+                    }
                 }
             }
-        } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { [weak self] item, _ in
-                Task { @MainActor in self?.content = item as? String ?? "" }
-            }
-        } else if let identifier = provider.registeredTypeIdentifiers.first(where: {
-            guard let type = UTType($0) else { return false }
-            return type.conforms(to: .image) || type == .pdf || type.conforms(to: .plainText)
-        }) {
-            provider.loadItem(forTypeIdentifier: identifier, options: nil) { [weak self] item, _ in
-                Task { @MainActor in self?.readAttachment(item, identifier: identifier) }
+        } else if let itemText {
+            applyShared(itemText)
+        } else {
+            status = "HyperMind could not read what was shared. Copy the link and paste it above."
+        }
+    }
+
+    private func firstFile(in providers: [NSItemProvider]) -> (NSItemProvider, String)? {
+        for provider in providers {
+            if let identifier = provider.registeredTypeIdentifiers.first(where: {
+                guard let type = UTType($0) else { return false }
+                return type.conforms(to: .image) || type == .pdf || type.conforms(to: .plainText)
+            }) {
+                return (provider, identifier)
             }
         }
+        return nil
+    }
+
+    /// Loads a link or text. Converts the result to a String inside the callback, so only a
+    /// String crosses to the main actor.
+    private func loadText(from provider: NSItemProvider, identifier: String, fallback: String?) {
+        provider.loadItem(forTypeIdentifier: identifier, options: nil) { [weak self] item, error in
+            let text: String?
+            if let url = item as? URL {
+                text = url.absoluteString
+            } else if let value = item as? String {
+                text = value
+            } else if let data = item as? Data {
+                text = String(data: data, encoding: .utf8)
+            } else {
+                text = nil
+            }
+            let message = error?.localizedDescription
+            Task { @MainActor in
+                guard let self else { return }
+                if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.applyShared(text)
+                } else if let fallback {
+                    self.applyShared(fallback)
+                } else {
+                    self.status = "Could not read the shared link\(message.map { ": \($0)" } ?? ""). Copy the link and paste it above."
+                }
+            }
+        }
+    }
+
+    /// If the shared text is or contains a web link, the link is saved as `url` and the full text
+    /// as `shared_text`; otherwise the text is saved as a text note.
+    private func applyShared(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let link = Self.firstWebLink(in: text) {
+            content = link
+            sharedText = (text == link) ? nil : String(text.prefix(20_000))   // API limit (items.rs MAX_TEXT)
+        } else {
+            content = text
+            sharedText = nil
+        }
+    }
+
+    private static func firstWebLink(in text: String) -> String? {
+        if let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            return text
+        }
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..., in: text)
+        for match in detector.matches(in: text, options: [], range: range) {
+            if let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                return url.absoluteString
+            }
+        }
+        return nil
     }
 
     private func readAttachment(_ item: NSSecureCoding?, identifier: String) {
@@ -98,7 +186,9 @@ final class ShareComposerModel: ObservableObject {
                 url: attachmentData == nil ? sharedURL : nil,
                 text: attachmentData == nil && sharedURL == nil ? trimmed : nil,
                 note: note,
-                tags: tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
+                tags: tags.split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty },
                 typeHint: typeHint == "unknown" ? nil : typeHint,
                 filename: filename,
                 contentType: contentType,
@@ -128,7 +218,8 @@ final class ShareComposerModel: ObservableObject {
                 } else {
                     _ = try await client.createItem(CreateItemBody(
                         url: pending.url, uploadId: nil, text: pending.text,
-                        sharedText: nil, note: pending.note.isEmpty ? nil : pending.note,
+                        sharedText: pending.url == nil ? nil : sharedText,
+                        note: pending.note.isEmpty ? nil : pending.note,
                         tags: pending.tags, typeHint: pending.typeHint, collectionId: nil
                     ))
                 }
