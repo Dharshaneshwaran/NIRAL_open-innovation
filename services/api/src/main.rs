@@ -4,6 +4,7 @@ mod account;
 mod auth;
 mod error;
 mod items;
+mod map;
 mod mcp;
 mod search;
 mod sessions;
@@ -71,6 +72,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
         .route("/v1/search", get(search::search))
+        .route("/v1/map", get(map::get_map))
         .route("/v1/tokens", get(tokens::list).post(tokens::create))
         .route("/v1/tokens/{id}", axum::routing::delete(tokens::revoke))
         .with_state(state)

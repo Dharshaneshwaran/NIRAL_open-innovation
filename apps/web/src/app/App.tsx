@@ -9,6 +9,7 @@ import { ErrorNotice } from './components/common'
 import { Shell } from './components/Shell'
 import { ItemPage } from './pages/ItemPage'
 import { LibraryPage } from './pages/LibraryPage'
+import { MapPage } from './pages/MapPage'
 import { SavePage } from './pages/SavePage'
 import { SearchPage } from './pages/SearchPage'
 import { SignInPage } from './pages/SignInPage'
@@ -74,7 +75,7 @@ function Gate() {
         <Route element={<Shell />}>
           <Route index element={<LibraryPage />} />
           <Route path="save" element={<SavePage />} />
-          <Route path="search" element={<SearchPage />} />
+          <Route path="search" element={<SearchPage />} />`n          <Route path="map" element={<MapPage />} />
           <Route path="items/:id" element={<ItemPage />} />
           <Route path="settings/tokens" element={<TokensPage />} />
           <Route path="*" element={<NotFoundPage />} />

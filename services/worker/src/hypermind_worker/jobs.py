@@ -286,13 +286,28 @@ def process_one(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedd
     return item_id
 
 
+def refresh_maps(conn: psycopg.Connection, qdrant: QdrantClient) -> None:
+    from hypermind_worker import map as team_map
+
+    for team in team_map.due(conn):
+        try:
+            log.info("map for team %s: %s", team, team_map.run(conn, qdrant, team))
+        except Exception:  # a failed map must not stop ingestion
+            log.exception("map for team %s failed", team)
+
+
 def run_forever(database_url: str, qdrant: QdrantClient, embedder: Embedder, stop: threading.Event,
                 poll_seconds: float = 2.0) -> None:
     while not stop.is_set():
         try:
             with psycopg.connect(database_url, row_factory=dict_row, autocommit=True) as conn:
+                last_map_check = 0.0
                 while not stop.is_set():
                     if process_one(conn, qdrant, embedder) is None:
+                        # Queue empty: at most once a minute, refresh maps that are due (doc 10 section 4).
+                        if time.time() - last_map_check > 60:
+                            last_map_check = time.time()
+                            refresh_maps(conn, qdrant)
                         stop.wait(poll_seconds)
         except psycopg.OperationalError:
             log.exception("database connection lost; reconnecting")

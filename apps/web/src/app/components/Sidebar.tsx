@@ -10,7 +10,7 @@ const NAV: NavItem[] = [
   { to: '/', label: 'Library', icon: Library },
   { to: '/save', label: 'Save', icon: PlusCircle },
   { to: '/search', label: 'Search', icon: Search },
-  { to: '/map', label: 'Map', icon: Map, soon: true },
+  { to: '/map', label: 'Map', icon: Map },
   { to: '/settings/tokens', label: 'MCP tokens', icon: Settings },
 ]
 
