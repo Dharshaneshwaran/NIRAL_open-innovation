@@ -40,10 +40,10 @@ result and the date when resolved.
 | V3 | A workable sign-in flow for **native** iOS and Android apps with Neon Auth | Not found in research | Prototype in hour 1 | |
 | V4 | Neon object storage availability on the plan and support for pre-signed upload/download URLs | Neon changelog (5 GB on free plan was reported) | Upload + signed GET | |
 | V5 | Neon pooled connections and `LISTEN/NOTIFY` (docs avoid relying on it) | Not confirmed | Optional | |
-| V6 | `rmcp` server feature name, Streamable HTTP API, and its "Tier 3" maturity meaning | docs.rs, MCP SDK index | Minimal MCP server answering one tool from OpenCode | |
-| V7 | OpenCode config shape (V1 `mcp` vs V2 `mcp.servers`), env var syntax, `oauth: false` | OpenCode docs | Connect to a dummy MCP server | |
-| V8 | OpenCode reads `AGENTS.md` as rules | Not confirmed in research | Put a test rule, observe behaviour | |
-| V9 | Kiro remote MCP server fields (`url`, `headers`) and `${VAR}` substitution | Kiro docs | Connect to a dummy MCP server | |
+| V6 | `rmcp` server feature name, Streamable HTTP API, and its "Tier 3" maturity meaning | docs.rs, MCP SDK index | Minimal MCP server answering one tool from OpenCode | Done 2026-12-03: `rmcp` 3.12.1 (crates.io), feature `transport-streamable-http-server`, `StreamableHttpService` mounted on axum `/mcp`; works with the official MCP Python SDK 2.3.0 client. Tier label not re-checked. |
+| V7 | OpenCode config shape (V1 `mcp` vs V2 `mcp.servers`), env var syntax, `oauth: false` | OpenCode docs | Connect to a dummy MCP server | Partly 2026-12-03: OpenCode docs read: V2 shape `mcp.servers.<name>` with `type: "remote"`, `url`, `oauth: false`, `headers` with `{env:VAR}`. Template in `tools/agent-config/opencode/`. Not yet tried inside OpenCode. |
+| V8 | OpenCode reads `AGENTS.md` as rules | Not confirmed in research | Put a test rule, observe behaviour | Partly 2026-12-03: Kiro docs say AGENTS.md is always included. OpenCode not checked hands-on. |
+| V9 | Kiro remote MCP server fields (`url`, `headers`) and `${VAR}` substitution | Kiro docs | Connect to a dummy MCP server | Partly 2026-12-03: Kiro docs read: remote server `url` + `headers`, `${VAR}` expansion, files `.kiro/settings/mcp.json` or `~/.kiro/settings/mcp.json`; steering front matter `inclusion: always`. Template in `tools/agent-config/kiro/`. Not yet tried inside Kiro. |
 | V10 | `yt-dlp` downloads Instagram reels with a cookies file; required extra dependencies | yt-dlp issues, guides | 10 real reels | |
 | V11 | Reddit unauthenticated `.json` blocked (since May 2026); public API ends March 2027 | News/blog posts | Try one fetch from worker host | |
 | V12 | X post pages give no useful OpenGraph without JS; X API is pay-per-read | X docs, blogs | Try one fetch | |

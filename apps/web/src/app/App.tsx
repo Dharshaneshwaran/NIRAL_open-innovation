@@ -13,6 +13,7 @@ import { SavePage } from './pages/SavePage'
 import { SearchPage } from './pages/SearchPage'
 import { SignInPage } from './pages/SignInPage'
 import { TeamSetupPage } from './pages/TeamSetupPage'
+import { TokensPage } from './pages/TokensPage'
 import { SessionContext, type AppSession } from './session'
 
 function NotFoundPage() {
@@ -73,6 +74,7 @@ function Gate() {
           <Route path="save" element={<SavePage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="items/:id" element={<ItemPage />} />
+          <Route path="settings/tokens" element={<TokensPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

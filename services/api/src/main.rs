@@ -4,7 +4,9 @@ mod account;
 mod auth;
 mod error;
 mod items;
+mod mcp;
 mod search;
+mod tokens;
 mod urls;
 mod worker;
 
@@ -28,10 +30,33 @@ pub struct AppState {
     pub worker: WorkerClient,
     pub dev_auth: Option<DevAuth>,
     pub members: Arc<auth::MemberCache>,
+    pub mcp_limits: Arc<mcp::RateLimiter>,
 }
 
 /// Builds the HTTP router. Kept separate from `main` so tests can call it directly.
 pub fn app(state: AppState) -> Router {
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+    };
+    // Stateless JSON responses (no MCP sessions to keep). Host validation stays at the rmcp
+    // default (loopback only, DNS-rebinding protection) until the API has a public host (D2).
+    let mut config = StreamableHttpServerConfig::default();
+    config.legacy_session_mode = false;
+    config.json_response = true;
+    let mcp_state = state.clone();
+    let mcp_service = StreamableHttpService::new(
+        move || Ok(mcp::HyperMindMcp::new(mcp_state.clone())),
+        LocalSessionManager::default().into(),
+        config,
+    );
+    // route_layer: the token check applies to /mcp only, not to the fallback of the merged router.
+    let mcp_routes = Router::new()
+        .route_service("/mcp", mcp_service)
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            mcp::auth_layer,
+        ));
+
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
@@ -40,7 +65,10 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
         .route("/v1/search", get(search::search))
+        .route("/v1/tokens", get(tokens::list).post(tokens::create))
+        .route("/v1/tokens/{id}", axum::routing::delete(tokens::revoke))
         .with_state(state)
+        .merge(mcp_routes)
 }
 
 /// `GET /healthz`: 200 `ok` while the process is up (04 section 3.10).
@@ -136,6 +164,7 @@ async fn main() {
         worker,
         dev_auth,
         members: Arc::default(),
+        mcp_limits: Arc::default(),
     };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -171,6 +200,7 @@ mod tests {
                 user_id: "dev".into(),
             }),
             members: Arc::default(),
+            mcp_limits: Arc::default(),
         }
     }
 
@@ -218,6 +248,25 @@ mod tests {
         assert_eq!(call(req).await.0, StatusCode::BAD_REQUEST);
     }
 
+    #[tokio::test]
+    async fn mcp_without_token_is_401() {
+        let req = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            ))
+            .unwrap();
+        assert_eq!(call(req).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_non_hm_token_without_db() {
+        let req = Request::post("/mcp")
+            .header("authorization", format!("Bearer {}", "t".repeat(32)))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(req).await.0, StatusCode::UNAUTHORIZED);
+    }
     #[test]
     fn strips_channel_binding_only() {
         let o = pg_options("postgresql://u:p@h.example/db?sslmode=require&channel_binding=require");

@@ -14,7 +14,15 @@ from psycopg.rows import dict_row
 from qdrant_client import QdrantClient, models
 
 from hypermind_worker.embeddings import Embedder
-from hypermind_worker.extract import Extracted, Part, extract_web, map_document, metadata_part
+from hypermind_worker.extract import (
+    Extracted,
+    Part,
+    extract_web,
+    map_document,
+    metadata_part,
+    split_paragraphs,
+    split_sections,
+)
 from hypermind_worker.links import FetchError, classify_url, fetch, normalize_url, url_hash
 
 log = logging.getLogger("hypermind.jobs")
@@ -58,6 +66,8 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     """Returns the extraction and the normalised final URL (None for text-only items)."""
     if item["source_kind"] == "text":
         text = item["shared_text"] or ""
+        if item["type_hint"] == "skill":
+            return extract_skill(text), None
         return Extracted("page", note_title(text), None, None, [], "full" if text else "failed"), None
     if item["source_kind"] != "url":
         raise UnsupportedType("Uploaded files are not processed yet")
@@ -73,6 +83,16 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     return extract_web(html, final_norm, item_type), final_norm
 
 
+def extract_skill(markdown: str) -> Extracted:
+    """Skill file saved as text: one skill_section chunk per heading (05 section 4.3)."""
+    sections = split_sections(markdown)
+    title = next((ln.lstrip("# ").strip() for ln in markdown.splitlines() if ln.startswith("# ")), None)
+    parts = [Part("skill_section", piece, heading) for heading, body in sections for piece in split_paragraphs(body)]
+    if not parts and markdown.strip():
+        parts = [Part("skill_section", markdown.strip())]
+    return Extracted("skill", title or note_title(markdown), None, None, parts, "full" if parts else "failed")
+
+
 def note_title(text: str, limit: int = 80) -> str | None:
     """Title for a text note: its first non-empty line, cut at a word boundary."""
     line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
@@ -84,7 +104,7 @@ def note_title(text: str, limit: int = 80) -> str | None:
 
 def build_parts(item: dict, ex: Extracted, domain: str | None) -> list[Part]:
     parts = list(ex.parts)
-    if item["source_kind"] == "text" and item["shared_text"]:
+    if item["source_kind"] == "text" and item["shared_text"] and ex.item_type != "skill":
         parts = [Part("body", item["shared_text"])]
     parts.append(metadata_part(ex.title, domain, ex.author, item["tags"] or [], item["note"], item["shared_text"]))
     return [p for p in parts if p.content.strip()]

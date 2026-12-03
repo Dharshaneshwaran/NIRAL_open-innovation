@@ -16,7 +16,7 @@ use `bun run dev` (Vite dev server) for hot reload; CI/production builds go thro
 | `/map` | **Map visualizer** | See §2 |
 | `/save` | Save | Paste URL(s) (one per line), drag-and-drop images/PDF/`.md` |
 | `/collections` | Collections | |
-| `/settings/tokens` | MCP tokens | Create (shown once), list, revoke; copy-paste config snippets for OpenCode and Kiro |
+| `/settings/tokens` | MCP tokens (built 2026-12-03) | Create (shown once), list, revoke; copy-paste config snippets for OpenCode and Kiro |
 | `/activity` | AI tool activity (optional) | Log of MCP calls (06 §6) |
 
 ## 2. Map visualizer UI

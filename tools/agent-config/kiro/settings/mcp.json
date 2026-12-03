@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "hypermind": {
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "Authorization": "Bearer ${HYPERMIND_TOKEN}" },
+      "autoApprove": ["ground", "find_skill", "find_docs", "find_references", "search", "get_item"]
+    }
+  }
+}

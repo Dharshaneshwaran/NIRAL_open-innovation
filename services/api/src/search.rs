@@ -53,19 +53,19 @@ pub struct SearchParams {
 
 #[derive(Serialize)]
 pub struct Match {
-    kind: String,
-    snippet: String,
-    chunk_id: Option<i64>,
-    image_id: Option<Uuid>,
-    start_ms: Option<i64>,
+    pub kind: String,
+    pub snippet: String,
+    pub chunk_id: Option<i64>,
+    pub image_id: Option<Uuid>,
+    pub start_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
 pub struct SearchResult {
-    item: ItemSummary,
-    score: f64,
+    pub item: ItemSummary,
+    pub score: f64,
     #[serde(rename = "match")]
-    matched: Match,
+    pub matched: Match,
 }
 
 #[derive(Serialize)]
@@ -214,7 +214,42 @@ pub async fn search(
         ),
         None => None,
     };
-    let filter = team_filter(ctx.team_id, &types, p.saved_by.as_deref(), since);
+    let results = search_core(
+        &st,
+        ctx.team_id,
+        &SearchQuery {
+            q: q.to_string(),
+            text: use_text,
+            image: use_image,
+            types,
+            saved_by: p.saved_by,
+            since,
+            limit,
+        },
+    )
+    .await?;
+    Ok(Json(SearchResponse { results }))
+}
+
+/// Parameters of one search after validation (shared by REST and MCP).
+pub struct SearchQuery {
+    pub q: String,
+    pub text: bool,
+    pub image: bool,
+    pub types: Vec<String>,
+    pub saved_by: Option<String>,
+    pub since: Option<i64>,
+    pub limit: u64,
+}
+
+/// Hybrid search for one team: Qdrant (always team-filtered), then Neon by id and team.
+pub async fn search_core(
+    st: &AppState,
+    team: Uuid,
+    sq: &SearchQuery,
+) -> Result<Vec<SearchResult>, ApiError> {
+    let filter = team_filter(team, &sq.types, sq.saved_by.as_deref(), sq.since);
+    let (q, use_text, use_image, limit) = (sq.q.as_str(), sq.text, sq.image, sq.limit);
 
     let t0 = std::time::Instant::now();
     let vectors = st
@@ -289,7 +324,7 @@ pub async fn search(
         .filter(|l| !l.is_empty())
         .collect();
     if lists.is_empty() {
-        return Ok(Json(SearchResponse { results: vec![] }));
+        return Ok(vec![]);
     }
     let ranked: Vec<(Hit, f64)> = if lists.len() == 1 {
         lists.pop().unwrap()
@@ -306,7 +341,7 @@ pub async fn search(
         sqlx::query_as::<_, (i64, String)>(
             "SELECT id, left(content, 300) FROM chunks WHERE team_id = $1 AND id = ANY($2)",
         )
-        .bind(ctx.team_id)
+        .bind(team)
         .bind(&chunk_ids)
         .fetch_all(&st.db)
         .await
@@ -319,18 +354,15 @@ pub async fn search(
         sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
             "SELECT id, ocr_text, description FROM images WHERE team_id = $1 AND id = ANY($2)",
         )
-        .bind(ctx.team_id)
+        .bind(team)
         .bind(&image_ids)
         .fetch_all(&st.db)
         .await
         .map_err(ApiError::from)
     };
     // Load from Neon, again filtered by team (a Qdrant mistake cannot leak another team's rows).
-    let (summaries, snippets, images) = tokio::try_join!(
-        load_summaries(&st.db, ctx.team_id, &ids),
-        snippets_q,
-        images_q
-    )?;
+    let (summaries, snippets, images) =
+        tokio::try_join!(load_summaries(&st.db, team, &ids), snippets_q, images_q)?;
     tracing::debug!(
         embed_ms = t_embed.as_millis() as u64,
         qdrant_ms = t_qdrant.as_millis() as u64,
@@ -349,9 +381,9 @@ pub async fn search(
             )
         })
         .collect();
-    let results = ranked
+    let results: Vec<SearchResult> = ranked
         .into_iter()
-        .filter_map(|(hit, score)| {
+        .filter_map(|(hit, score)| -> Option<SearchResult> {
             let item = summaries.remove(&hit.item_id)?; // skip if the item was deleted meanwhile
             let snippet = match (hit.chunk_id, hit.image_id) {
                 (Some(c), _) => snippets.get(&c).cloned().unwrap_or_default(),
@@ -371,7 +403,7 @@ pub async fn search(
             })
         })
         .collect();
-    Ok(Json(SearchResponse { results }))
+    Ok(results)
 }
 
 #[cfg(test)]

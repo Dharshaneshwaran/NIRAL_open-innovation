@@ -11,7 +11,7 @@ const NAV: NavItem[] = [
   { to: '/save', label: 'Save', icon: PlusCircle },
   { to: '/search', label: 'Search', icon: Search },
   { to: '/map', label: 'Map', icon: Map, soon: true },
-  { to: '/settings/tokens', label: 'MCP tokens', icon: Settings, soon: true },
+  { to: '/settings/tokens', label: 'MCP tokens', icon: Settings },
 ]
 
 function initials(name: string) {

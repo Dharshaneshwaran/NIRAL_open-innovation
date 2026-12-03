@@ -224,6 +224,15 @@ CREATE TABLE vector_indexes (
 );
 ```
 
+### 3.1 Later migrations
+
+| File | Change |
+|------|--------|
+| `0002_retry_backoff.sql` | `items.next_attempt_at` for retry backoff (section 6) |
+| `0003_mcp_calls.sql` | `mcp_calls`: team, token, user, tool, input (first 500 chars), result count, latency, ok, time (06 section 6) |
+
+Migrations are applied with `bun --env-file=.env tools/migrate.ts` and recorded in `schema_migrations`.
+
 ## 4. Vectors (Qdrant)
 
 All vectors live in Qdrant (ADR 0007). Models are defined in ADR 0008. Every collection
