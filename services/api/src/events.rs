@@ -9,9 +9,9 @@ use futures_util::{Stream, stream};
 
 use crate::{AppState, auth::TeamCtx, error::ApiError};
 
-fn last_event_id(headers: &HeaderMap) -> Result<i64, ApiError> {
+fn last_event_id(headers: &HeaderMap) -> Result<Option<i64>, ApiError> {
     let Some(value) = headers.get("last-event-id") else {
-        return Ok(0);
+        return Ok(None);
     };
     let value = value
         .to_str()
@@ -22,7 +22,7 @@ fn last_event_id(headers: &HeaderMap) -> Result<i64, ApiError> {
     if id < 0 {
         return Err(ApiError::invalid("invalid Last-Event-ID"));
     }
-    Ok(id)
+    Ok(Some(id))
 }
 
 pub async fn stream_events(
@@ -30,7 +30,17 @@ pub async fn stream_events(
     team: TeamCtx,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let initial_id = last_event_id(&headers)?;
+    let initial_id = match last_event_id(&headers)? {
+        Some(id) => id,
+        None => {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(MAX(id), 0) FROM events WHERE team_id = $1",
+            )
+            .bind(team.team_id)
+            .fetch_one(&state.db)
+            .await?
+        }
+    };
     let events = stream::unfold(
         (state, team.team_id, initial_id),
         |(state, team_id, mut cursor)| async move {
@@ -85,11 +95,11 @@ mod tests {
 
     #[test]
     fn last_event_id_defaults_and_validates() {
-        assert_eq!(last_event_id(&HeaderMap::new()).unwrap(), 0);
+        assert_eq!(last_event_id(&HeaderMap::new()).unwrap(), None);
 
         let mut headers = HeaderMap::new();
         headers.insert("last-event-id", HeaderValue::from_static("42"));
-        assert_eq!(last_event_id(&headers).unwrap(), 42);
+        assert_eq!(last_event_id(&headers).unwrap(), Some(42));
 
         headers.insert("last-event-id", HeaderValue::from_static("-1"));
         assert!(last_event_id(&headers).is_err());
