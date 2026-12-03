@@ -5,4 +5,5 @@ Scripts: migrate, seed demo data, export openapi (docs/architecture/11-repo-and-
 | Script | Command (repo root) | What |
 |---|---|---|
 | `agent-config/` | see its README | Kiro and OpenCode MCP configs and the grounding rule file |
+| `create-user.ts` | `HM_PASSWORD=… bun --env-file=.env tools/create-user.ts <email> "<name>" [--team "<team>"]` | Creates an account (or resets its password) and optionally a team with it as owner (ADR 0009) |
 | `migrate.ts` | `bun --env-file=.env tools/migrate.ts [--dry-run]` | Applies `db/migrations/*.sql` in order, one transaction each, recorded in `schema_migrations` with a SHA-256 (an edited applied file is an error) |

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
-import { ApiError, session } from '@/api/client'
+import { ApiError, api, session } from '@/api/client'
 import { useMe } from '@/api/hooks'
 import { Button } from '@/components/ui/button'
 import { ErrorNotice } from './components/common'
@@ -33,6 +33,8 @@ function Gate() {
   const me = useMe(signedIn)
 
   const signOut = () => {
+    // End the server session too; ignore failures (the local token is cleared either way).
+    void api<void>('/v1/auth/logout', { method: 'POST', team: false }).catch(() => {})
     session.clear()
     setSignedIn(false)
     setTeamId(null)

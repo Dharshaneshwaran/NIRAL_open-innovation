@@ -18,7 +18,10 @@ not assume a method. If no workable native flow is found in hour 1, fallback: th
 issues its own short-lived JWT after verifying the user through the web sign-in (the web
 app shows a one-time code the phone enters).
 
-**Development login (2026-12-03, until V2):** the Rust API accepts one static bearer token
+**Email/password (2026-12-03, ADR 0009):** apps sign in with `POST /v1/auth/login` and send the returned`nsession token `hs_…` as a bearer token. Passwords are argon2id hashes; tokens are stored as SHA-256.
+This replaces Neon Auth for now.
+
+**Development login (2026-12-03, local testing only):** the Rust API accepts one static bearer token
 (`HYPERMIND_DEV_TOKEN`, at least 32 characters, compared in constant time) mapped to
 `HYPERMIND_DEV_USER_ID`, only when `HYPERMIND_DEV_AUTH=1`. The API refuses to start with it unless it
 listens on a loopback address. It must be removed when Neon Auth JWT verification is added.

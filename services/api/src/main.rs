@@ -6,6 +6,7 @@ mod error;
 mod items;
 mod mcp;
 mod search;
+mod sessions;
 mod tokens;
 mod urls;
 mod worker;
@@ -31,6 +32,7 @@ pub struct AppState {
     pub dev_auth: Option<DevAuth>,
     pub members: Arc<auth::MemberCache>,
     pub mcp_limits: Arc<mcp::RateLimiter>,
+    pub login_limits: Arc<sessions::LoginLimiter>,
 }
 
 /// Builds the HTTP router. Kept separate from `main` so tests can call it directly.
@@ -60,6 +62,8 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/v1/auth/login", post(sessions::login))
+        .route("/v1/auth/logout", post(sessions::logout))
         .route("/v1/me", get(account::me))
         .route("/v1/teams", post(account::create_team))
         .route("/v1/items", post(items::create_item).get(items::list_items))
@@ -165,6 +169,7 @@ async fn main() {
         dev_auth,
         members: Arc::default(),
         mcp_limits: Arc::default(),
+        login_limits: Arc::default(),
     };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -201,6 +206,7 @@ mod tests {
             }),
             members: Arc::default(),
             mcp_limits: Arc::default(),
+            login_limits: Arc::default(),
         }
     }
 

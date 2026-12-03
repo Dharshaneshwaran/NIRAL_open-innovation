@@ -25,6 +25,7 @@ system. The Markdown files are the detailed specification the team builds from.
 | [0005](adr/0005-postgres-job-queue.md) | Postgres table as the job queue |
 | [0006](adr/0006-mcp-in-api.md) | MCP server inside the Rust API, with a `ground` tool |
 | [0007](adr/0007-qdrant-vector-database.md) | Qdrant as the vector database; Neon keeps app data |
+| [0009](adr/0009-email-password-auth.md) | Email/password accounts in the Rust API (instead of Neon Auth, for now) |
 | [0008](adr/0008-embedding-models.md) | Embedding models: granite-embedding-small-english-r2 (text), SigLIP 2 (images), BM25 in Qdrant |
 
 Product, pipeline, client and delivery documents (00, 05–09, 13–15) are in

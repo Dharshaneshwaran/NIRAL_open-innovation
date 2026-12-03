@@ -39,6 +39,12 @@ impl ApiError {
             "missing or invalid token",
         )
     }
+    pub fn unauthenticated_msg(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "unauthenticated", message)
+    }
+    pub fn rate_limited(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message)
+    }
     pub fn forbidden() -> Self {
         Self::new(
             StatusCode::FORBIDDEN,
