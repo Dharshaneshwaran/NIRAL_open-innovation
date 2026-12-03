@@ -1,30 +1,86 @@
 """HyperMind Python worker (docs/05-ingestion.md).
 
-Skeleton only: the internal HTTP app has `GET /healthz`. The job loop, extractors,
-embeddings and `POST /internal/embed` are not implemented yet.
+Internal HTTP app: `GET /healthz` and `POST /internal/embed` (docs/architecture/04-api-spec.md
+section 4). Only the Rust API calls it, over a private network, with the `X-Internal-Key` header.
+The job loop and extractors are not implemented yet.
 """
 
+from __future__ import annotations
+
+import hmac
 import os
+from contextlib import asynccontextmanager
+from typing import Annotated, Callable
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel, Field, field_validator
 
-# Embedding models chosen in docs/architecture/adr/0008-embedding-models.md.
-TEXT_MODEL = "ibm-granite/granite-embedding-small-english-r2"
-IMAGE_MODEL = "google/siglip2-base-patch16-224"
+from hypermind_worker.embeddings import IMAGE_MODEL, TEXT_MODEL, Embedder, Kind
 
-app = FastAPI(title="hypermind-worker", docs_url=None, redoc_url=None, openapi_url=None)
+MAX_TEXTS = 64
+MAX_CHARS = 2000
 
 
-@app.get("/healthz")
-def healthz() -> dict[str, object]:
-    """Process is up. Reports the configured model ids (no models are loaded yet)."""
-    return {"status": "ok", "models": {"text": TEXT_MODEL, "image_text": IMAGE_MODEL}}
+class EmbedRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    texts: Annotated[list[str], Field(min_length=1, max_length=MAX_TEXTS)]
+    kinds: Annotated[list[Kind], Field(min_length=1, max_length=2)] = ["text"]
+
+    @field_validator("texts")
+    @classmethod
+    def _check_texts(cls, v: list[str]) -> list[str]:
+        for t in v:
+            if not t.strip():
+                raise ValueError("texts must not be empty or whitespace")
+            if len(t) > MAX_CHARS:
+                raise ValueError(f"each text must be at most {MAX_CHARS} characters")
+        return v
+
+    @field_validator("kinds")
+    @classmethod
+    def _unique_kinds(cls, v: list[Kind]) -> list[Kind]:
+        if len(set(v)) != len(v):
+            raise ValueError("kinds must not repeat")
+        return v
+
+
+def create_app(internal_key: str, embedder_factory: Callable[[], Embedder]) -> FastAPI:
+    if not internal_key:
+        raise ValueError("INTERNAL_KEY must be set")
+    key = internal_key.encode()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.embedder = embedder_factory()  # load models once, before serving
+        yield
+
+    app = FastAPI(title="hypermind-worker", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    def require_key(x_internal_key: Annotated[str | None, Header()] = None) -> None:
+        if x_internal_key is None or not hmac.compare_digest(x_internal_key.encode(), key):
+            raise HTTPException(status_code=401, detail={"code": "unauthenticated", "message": "invalid internal key"})
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, object]:
+        return {"status": "ok", "models": {"text": TEXT_MODEL, "image_text": IMAGE_MODEL}}
+
+    @app.post("/internal/embed", dependencies=[Depends(require_key)])
+    def embed(body: EmbedRequest, request: Request) -> dict[str, object]:
+        embedder: Embedder = request.app.state.embedder
+        vectors = embedder.embed_queries(body.texts, body.kinds)
+        return {**vectors, "models": {k: embedder.models[k] for k in body.kinds}}
+
+    return app
 
 
 def main() -> None:
     import uvicorn
 
-    # Internal service: bind to localhost by default (docs/architecture/04-api-spec.md section 4).
+    from hypermind_worker.embeddings import FastEmbedEmbedder
+
+    app = create_app(os.environ.get("INTERNAL_KEY", ""), FastEmbedEmbedder)
+    # Internal service: localhost by default (04 section 4).
     host = os.environ.get("WORKER_HOST", "127.0.0.1")
     port = int(os.environ.get("WORKER_PORT", "8081"))
     uvicorn.run(app, host=host, port=port)

@@ -247,7 +247,10 @@ Bound to a private interface/port only reachable by the Rust API.
 Vectors are L2-normalised by the worker. The API MUST check that `models` match the
 `vector_indexes` rows for the collections it queries (03 section 3) and fail loudly
 otherwise. Protected by a shared secret header `X-Internal-Key` in addition to network
-isolation.
+isolation (wrong or missing key: `401`). Limits: 1-64 texts, each non-blank and at most 2,000
+characters; `kinds` is a non-repeating subset of `text`, `image_text` (default `["text"]`); unknown
+fields are rejected. Invalid input: `422`. Only the requested kinds are returned. Implemented in
+`services/worker` (2026-12-03).
 
 ## 5. Rate limits (initial)
 
