@@ -3,6 +3,7 @@
 mod account;
 mod auth;
 mod error;
+mod events;
 mod items;
 mod map;
 mod mcp;
@@ -13,7 +14,11 @@ mod tokens;
 mod urls;
 mod worker;
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -69,6 +74,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/auth/logout", post(sessions::logout))
         .route("/v1/me", get(account::me))
         .route("/v1/teams", post(account::create_team))
+        .route("/v1/events", get(events::stream_events))
         .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
         .route("/v1/items/{id}/retry", post(items::retry_item))
@@ -115,6 +121,13 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (see .env.example)"))
 }
 
+fn is_private_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => ip.is_unique_local(),
+    }
+}
+
 /// Neon connection string with `channel_binding` removed: sqlx does not support channel
 /// binding, and the parameter would otherwise be rejected. TLS stays required (`sslmode`).
 fn pg_options(url: &str) -> PgConnectOptions {
@@ -145,16 +158,25 @@ async fn main() {
         .expect("HYPERMIND_API_ADDR must be host:port");
 
     let dev_auth = if std::env::var("HYPERMIND_DEV_AUTH").as_deref() == Ok("1") {
+        let allow_private_lan = std::env::var("HYPERMIND_DEV_AUTH_ALLOW_LAN").as_deref() == Ok("1");
         assert!(
-            addr.ip().is_loopback(),
-            "HYPERMIND_DEV_AUTH=1 is only allowed when HYPERMIND_API_ADDR is a loopback address"
+            addr.ip().is_loopback() || (allow_private_lan && is_private_lan_ip(addr.ip())),
+            "development auth requires loopback, or a private IP and HYPERMIND_DEV_AUTH_ALLOW_LAN=1"
         );
         let token = env("HYPERMIND_DEV_TOKEN");
         assert!(
             token.len() >= 32,
             "HYPERMIND_DEV_TOKEN must be at least 32 characters"
         );
-        tracing::warn!("development auth is ON (loopback only); Neon Auth is not implemented yet");
+        if addr.ip().is_loopback() {
+            tracing::warn!(
+                "development auth is ON (loopback only); Neon Auth is not implemented yet"
+            );
+        } else {
+            tracing::warn!(
+                "development auth is exposed over unencrypted HTTP on a private LAN; do not use outside a trusted network"
+            );
+        }
         Some(DevAuth {
             token,
             user_id: env("HYPERMIND_DEV_USER_ID"),
@@ -203,6 +225,23 @@ async fn main() {
         })
         .await
         .expect("server error");
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::is_private_lan_ip;
+    use std::net::IpAddr;
+
+    #[test]
+    fn private_lan_check_rejects_loopback_and_public_addresses() {
+        assert!(is_private_lan_ip("192.168.1.10".parse::<IpAddr>().unwrap()));
+        assert!(is_private_lan_ip("fd00::1".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip("127.0.0.1".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip("8.8.8.8".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip(
+            "2001:4860:4860::8888".parse::<IpAddr>().unwrap()
+        ));
+    }
 }
 
 #[cfg(test)]
