@@ -30,36 +30,55 @@ pub async fn stream_events(
     team: TeamCtx,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let initial_id = last_event_id(&headers)?;
+    // Without Last-Event-ID a client starts at "now": replaying the team's whole history on every
+    // fresh connection is slow (one Neon round trip per batch) and the app does not need it.
+    let initial_id = match headers.get("last-event-id") {
+        Some(_) => last_event_id(&headers)?,
+        None => {
+            sqlx::query_scalar::<_, Option<i64>>("SELECT max(id) FROM events WHERE team_id = $1")
+                .bind(team.team_id)
+                .fetch_one(&state.db)
+                .await?
+                .unwrap_or(0)
+        }
+    };
+    type Row = (i64, String, Option<uuid::Uuid>, serde_json::Value);
     let events = stream::unfold(
-        (state, team.team_id, initial_id),
-        |(state, team_id, mut cursor)| async move {
+        (
+            state,
+            team.team_id,
+            initial_id,
+            std::collections::VecDeque::<Row>::new(),
+        ),
+        |(state, team_id, mut cursor, mut buffered)| async move {
             loop {
-                let rows =
-                    sqlx::query_as::<_, (i64, String, Option<uuid::Uuid>, serde_json::Value)>(
-                        "SELECT id, kind, item_id, payload FROM events
+                // Send everything fetched before querying again.
+                if let Some((id, kind, item_id, mut payload)) = buffered.pop_front() {
+                    if (payload.is_null() || payload == serde_json::json!({}))
+                        && let Some(item_id) = item_id
+                    {
+                        payload = serde_json::json!({ "id": item_id });
+                    }
+                    let event = Event::default()
+                        .id(id.to_string())
+                        .event(kind)
+                        .data(payload.to_string());
+                    return Some((Ok(event), (state, team_id, cursor, buffered)));
+                }
+                let rows = sqlx::query_as::<_, Row>(
+                    "SELECT id, kind, item_id, payload FROM events
                      WHERE team_id = $1 AND id > $2
                      ORDER BY id LIMIT 100",
-                    )
-                    .bind(team_id)
-                    .bind(cursor)
-                    .fetch_all(&state.db)
-                    .await;
+                )
+                .bind(team_id)
+                .bind(cursor)
+                .fetch_all(&state.db)
+                .await;
 
                 match rows {
                     Ok(rows) if !rows.is_empty() => {
-                        let (id, kind, item_id, mut payload) = rows[0].clone();
-                        cursor = id;
-                        if payload.is_null() || payload == serde_json::json!({}) {
-                            if let Some(item_id) = item_id {
-                                payload = serde_json::json!({ "id": item_id });
-                            }
-                        }
-                        let event = Event::default()
-                            .id(id.to_string())
-                            .event(kind)
-                            .data(payload.to_string());
-                        return Some((Ok(event), (state, team_id, cursor)));
+                        cursor = rows.last().map_or(cursor, |r| r.0);
+                        buffered.extend(rows);
                     }
                     Ok(_) => tokio::time::sleep(Duration::from_secs(1)).await,
                     Err(error) => {
