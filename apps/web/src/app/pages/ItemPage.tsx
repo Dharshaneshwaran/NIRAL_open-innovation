@@ -1,4 +1,4 @@
-import { TYPE_LABEL, timeAgo } from '@/lib/format'
+import { TYPE_LABEL, clock, timeAgo } from '@/lib/format'
 import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { useItem } from '@/api/hooks'
@@ -84,6 +84,7 @@ export function ItemPage() {
                         <p className="mb-1 text-xs text-muted-foreground">
                           {KIND_LABEL[c.kind] ?? c.kind}
                           {c.heading && ` · ${c.heading}`}
+                          {c.start_ms != null && ` · ${clock(c.start_ms)}${c.end_ms != null && c.end_ms !== c.start_ms ? ` – ${clock(c.end_ms)}` : ''}`}
                         </p>
                         <p className="text-sm whitespace-pre-wrap">{c.content}</p>
                       </li>

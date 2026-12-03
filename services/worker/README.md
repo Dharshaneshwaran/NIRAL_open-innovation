@@ -19,6 +19,11 @@ uv run --env-file ../../.env python -m hypermind_worker.qdrant_setup
 
 Bazel: `bazel test //services/worker:worker_test` (Linux/macOS; skipped on native Windows, 15-open-decisions V15).
 
+## Reels and videos
+
+See docs/05-ingestion.md (top) for what is implemented and tested. Env: ``WHISPER_MODEL`` (default ``small``), ``WHISPER_CACHE`` (model folder, about 0.5 GB for small), ``YTDLP_JS_RUNTIME`` (default `
+ode``), ``INSTAGRAM_COOKIES_FILE`` (Netscape cookies.txt of a logged-in account; without it Instagram reels are saved as partial).
+
 ## Job loop (05-ingestion.md)
 
 Started with the HTTP app (disable with `WORKER_JOBS=0`). Polls Neon every 2 s, claims one queued item with `FOR UPDATE SKIP LOCKED`, then:

@@ -19,6 +19,10 @@ py_library(
         requirement("numpy"),
         requirement("trafilatura"),
         requirement("httpx"),
+        requirement("yt-dlp"),
+        requirement("faster-whisper"),
+        requirement("rapidocr"),
+        requirement("av"),
     ],
 )
 

@@ -23,14 +23,16 @@ from hypermind_worker.extract import (
     split_paragraphs,
     split_sections,
 )
+from hypermind_worker import media
 from hypermind_worker.links import FetchError, classify_url, fetch, normalize_url, url_hash
 
 log = logging.getLogger("hypermind.jobs")
 
-CHUNKS, ITEMS = "chunks_v1", "items_v1"
+CHUNKS, ITEMS, IMAGES = "chunks_v1", "items_v1", "images_v1"
 MAX_ATTEMPTS = 3
 BACKOFF = {1: "30 seconds", 2: "2 minutes"}
 WEB_TYPES = {"article", "docs", "page"}
+MEDIA_TYPES = {"reel", "video"}
 
 CLAIM_SQL = """
 UPDATE items SET status = 'processing', locked_at = now(), attempts = attempts + 1
@@ -73,6 +75,10 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
         raise UnsupportedType("Uploaded files are not processed yet")
     norm = item["url_normalized"] or normalize_url(item["url"])
     item_type = item["type_hint"] or classify_url(norm)
+    host = urlsplit(norm).hostname or ""
+    if item_type in MEDIA_TYPES or (item_type == "social_post" and host == "instagram.com"):
+        # Instagram /p/ posts become reels when the post is a video (05 section 3, stage 1).
+        return extract_media(norm, "reel" if item_type == "social_post" else item_type), norm
     if item_type is not None and item_type not in WEB_TYPES:
         raise UnsupportedType(f"Links of type '{item_type}' are not processed yet")
     res = fetch(norm)
@@ -81,6 +87,36 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     html = res.body.decode("utf-8", errors="replace")
     final_norm = normalize_url(res.final_url)
     return extract_web(html, final_norm, item_type), final_norm
+
+
+def extract_media(url: str, item_type: str) -> Extracted:
+    """Reel or video: caption, transcript windows with timestamps, OCR of frames (05 sections 4.4-4.5)."""
+    try:
+        m, workdir = media.fetch_media(url, item_type)
+    except media.MediaError as e:
+        if e.retryable:
+            raise FetchError(e.user_message, retryable=True) from e
+        # Keep what the share gave us (shared text, note) in the metadata chunk: partial, not failed.
+        return Extracted(item_type, None, None, None, [], "partial", e.user_message)
+    window = media.VIDEO_WINDOW_S if item_type == "video" else media.REEL_WINDOW_S
+    parts: list[Part] = []
+    if m.description and m.description.strip():
+        parts += [Part("caption", c) for c in split_paragraphs(m.description.strip())]
+    parts += [Part("transcript", w.text, None, w.start_ms, w.end_ms) for w in media.windows(m.cues, window)]
+    seen: set[str] = set()
+    for f in m.frames:  # one OCR chunk per frame, repeated on-screen text only once
+        text = f.ocr_text.strip()
+        if len(text) >= 3 and text not in seen:
+            seen.add(text)
+            parts.append(Part("ocr", text, None, f.frame_ms, f.frame_ms))
+    spoken_or_shown = bool(m.cues) or bool(seen)
+    status = "full" if spoken_or_shown and m.description else ("partial" if parts or m.title else "failed")
+    notes = list(m.notes)
+    if not m.cues and item_type == "reel":
+        notes.append("No speech found in this reel; using caption and on-screen text")
+    date = f"{m.upload_date[:4]}-{m.upload_date[4:6]}-{m.upload_date[6:]}" if m.upload_date and len(m.upload_date) == 8 else None
+    return Extracted(item_type, m.title, m.uploader, date, parts, status, "; ".join(notes) or None,
+                     int(m.duration_s * 1000) if m.duration_s else None, m.frames, workdir)
 
 
 def extract_skill(markdown: str) -> Extracted:
@@ -117,36 +153,54 @@ def store(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedder, it
     parts = build_parts(item, ex, domain)
     chunk_vecs = embedder.embed_documents([(p.heading + "\n" if p.heading else "") + p.content for p in parts])
     item_vec = embedder.embed_documents([map_document(ex.title, item["note"], parts)])[0]
+    frame_vecs = embedder.embed_images([str(f.path) for f in ex.frames])
 
     # 1. Neon rows (replace earlier chunks of this item on retry).
     with conn.transaction():
         conn.execute("DELETE FROM chunks WHERE item_id = %s AND team_id = %s", (item_id, team))
         chunk_ids = [
             conn.execute(
-                "INSERT INTO chunks (item_id, team_id, ord, kind, heading, content) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-                (item_id, team, i, p.kind, p.heading, p.content),
+                "INSERT INTO chunks (item_id, team_id, ord, kind, heading, content, start_ms, end_ms) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (item_id, team, i, p.kind, p.heading, p.content, p.start_ms, p.end_ms),
             ).fetchone()["id"]
             for i, p in enumerate(parts)
         ]
+        # Frames have OCR text and a vector but no stored file until object storage exists (V4, 0004).
+        conn.execute("DELETE FROM images WHERE item_id = %s AND team_id = %s", (item_id, team))
+        image_ids = [
+            str(conn.execute(
+                "INSERT INTO images (item_id, team_id, role, frame_ms, width, height, ocr_text) "
+                "VALUES (%s, %s, 'frame', %s, %s, %s, %s) RETURNING id",
+                (item_id, team, f.frame_ms, f.width, f.height, f.ocr_text or None),
+            ).fetchone()["id"])
+            for f in ex.frames
+        ]
         conn.execute(
-            """UPDATE items SET type = %s, title = %s, author = %s, published_at = %s, source_domain = %s,
+            """UPDATE items SET type = %s, title = %s, author = %s, published_at = %s, source_domain = %s, duration_ms = %s,
                    url_normalized = COALESCE(url_normalized, %s),
                    url_hash = COALESCE(url_hash, %s)
                WHERE id = %s AND team_id = %s""",
-            (ex.item_type, ex.title, ex.author, _date(ex.published_at), domain,
+            (ex.item_type, ex.title, ex.author, _date(ex.published_at), domain, ex.duration_ms,
              final_norm, url_hash(final_norm) if final_norm else None, item_id, team),
         )
 
     # 2. Qdrant points: delete this item's old points first, so retries never duplicate.
     base = {"team_id": team, "item_id": item_id, "item_type": ex.item_type, "saved_by": item["saved_by"],
             "created_ts": int(item["created_at"].timestamp())}
-    for col in (CHUNKS, ITEMS):
+    for col in (CHUNKS, ITEMS, IMAGES):
         qdrant.delete(col, points_selector=models.FilterSelector(filter=team_filter(team, item_id)), wait=True)
     qdrant.upsert(CHUNKS, wait=True, points=[
         models.PointStruct(id=cid, vector={"text": vec},
-                           payload={**base, "kind": p.kind, "text": (p.heading + "\n" if p.heading else "") + p.content})
+                           payload={**base, "kind": p.kind, "text": (p.heading + "\n" if p.heading else "") + p.content,
+                                    **({"start_ms": p.start_ms} if p.start_ms is not None else {})})
         for cid, vec, p in zip(chunk_ids, chunk_vecs, parts)
     ])
+    if image_ids:
+        qdrant.upsert(IMAGES, wait=True, points=[
+            models.PointStruct(id=iid, vector={"image": vec}, payload={**base, "kind": "frame", "frame_ms": f.frame_ms})
+            for iid, vec, f in zip(image_ids, frame_vecs, ex.frames)
+        ])
     qdrant.upsert(ITEMS, wait=True, points=[models.PointStruct(id=item_id, vector={"text": item_vec}, payload=base)])
 
     # 3. Ready + event for SSE.
@@ -192,6 +246,7 @@ def process_one(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedd
     if item is None:
         return None
     item_id = str(item["id"])
+    ex = None
     try:
         ex, final_norm = extract_item(item)
         if ex.extraction_status == "failed":
@@ -208,6 +263,9 @@ def process_one(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedd
     except Exception:
         log.exception("item %s failed", item_id)
         fail(conn, item, "Processing failed; will retry", retry=True)
+    finally:
+        if ex is not None and ex.workdir:
+            media.cleanup(ex.workdir)
     return item_id
 
 
