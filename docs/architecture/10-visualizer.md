@@ -39,6 +39,8 @@ empty map document. Options [OPEN — test with real data]:
 
 Noise points (HDBSCAN label −1) get `cluster_id = NULL` and are drawn grey.
 
+**3D (2026-12-03):** the drawing layout is a 3D UMAP (`items.map_z`, `clusters.center_z`, migration 0006; clusters still come from the 5-d projection). The web map renders it with three.js 0.187.0: lit spheres with a glow per group, faint lines to each item's 2 nearest neighbours in the layout, floating group names, orbit/zoom, and search or filters that fly the camera to the matches.
+
 ## 3. Keeping the map stable
 
 UMAP produces a different layout on every full run, which is confusing.

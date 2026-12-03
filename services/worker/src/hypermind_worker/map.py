@@ -1,7 +1,7 @@
 """Team map: 2D layout + named clusters of the team's items (docs/architecture/10-visualizer.md).
 
 Input: one vector per ready item from Qdrant `items_v1` (the item's map document). Output:
-items.map_x/map_y/cluster_id, clusters rows, a map_runs row and a `map.updated` event.
+items.map_x/map_y/map_z/cluster_id, clusters rows, a map_runs row and a `map.updated` event.
 
 Run on demand:  uv run --env-file ../../.env python -m hypermind_worker.map <team_id>
 The job loop also runs it when a team has enough new items (see `due`).
@@ -62,13 +62,14 @@ def layout(vecs: np.ndarray, seed: int = 42) -> tuple[np.ndarray, np.ndarray, di
 
     n = len(vecs)
     neighbors = max(2, min(15, n - 1))
-    xy = umap.UMAP(n_components=2, n_neighbors=neighbors, min_dist=0.1, metric="cosine", random_state=seed).fit_transform(vecs)
+    # 3D layout for the map (migration 0006); clusters still come from the separate 5-d projection.
+    xy = umap.UMAP(n_components=3, n_neighbors=neighbors, min_dist=0.1, metric="cosine", random_state=seed).fit_transform(vecs)
     dims = max(2, min(5, n - 2))
     emb = umap.UMAP(n_components=dims, n_neighbors=neighbors, min_dist=0.0, metric="cosine", random_state=seed).fit_transform(vecs)
     # Doc 10: min_cluster_size = max(5, n/50). Small teams (< 50 items) use 3 so groups can form at all.
     min_size = max(5, n // 50) if n >= 50 else 3
     labels = HDBSCAN(min_cluster_size=min_size, min_samples=min(3, min_size)).fit_predict(emb)
-    params = {"umap": {"n_neighbors": neighbors, "min_dist": 0.1, "metric": "cosine", "random_state": seed},
+    params = {"umap": {"n_components": 3, "n_neighbors": neighbors, "min_dist": 0.1, "metric": "cosine", "random_state": seed},
               "hdbscan": {"dims": dims, "min_cluster_size": min_size, "min_samples": min(3, min_size)},
               "text_model": "ibm-granite/granite-embedding-small-english-r2"}
     return xy, labels, params
@@ -124,16 +125,17 @@ def run(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str) -> dict:
             if c < 0:
                 continue
             idx = [ids.index(m) for m in members]
-            cx, cy = xy[idx].mean(axis=0)
+            cx, cy, cz = xy[idx].mean(axis=0)
             kw = names.get(c, [])
             label = " · ".join(kw[:3]) or f"Group {c + 1}"
             cluster_ids[c] = str(conn.execute(
-                "INSERT INTO clusters (team_id, label, keywords, size, center_x, center_y, map_run_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                (team_id, label, kw, len(members), float(cx), float(cy), run_id)).fetchone()["id"])
-        for item_id, (x, y), label in zip(ids, xy, labels):
-            conn.execute("UPDATE items SET map_x = %s, map_y = %s, cluster_id = %s WHERE id = %s AND team_id = %s",
-                         (float(x), float(y), cluster_ids.get(int(label)), item_id, team_id))
+                "INSERT INTO clusters (team_id, label, keywords, size, center_x, center_y, center_z, map_run_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (team_id, label, kw, len(members), float(cx), float(cy), float(cz), run_id)).fetchone()["id"])
+        for item_id, (x, y, z), label in zip(ids, xy, labels):
+            conn.execute("UPDATE items SET map_x = %s, map_y = %s, map_z = %s, cluster_id = %s "
+                         "WHERE id = %s AND team_id = %s",
+                         (float(x), float(y), float(z), cluster_ids.get(int(label)), item_id, team_id))
         conn.execute("UPDATE map_runs SET finished_at = now() WHERE id = %s", (run_id,))
         conn.execute("INSERT INTO events (team_id, kind, payload) VALUES (%s, 'map.updated', %s)",
                      (team_id, json.dumps({"map_run_id": str(run_id)})))
@@ -157,7 +159,7 @@ def place_new(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str, item
     if not ids:
         return None
     rows = conn.execute(
-        "SELECT id::text, map_x, map_y, cluster_id::text FROM items "
+        "SELECT id::text, map_x, map_y, coalesce(map_z, 0) AS map_z, cluster_id::text FROM items "
         "WHERE team_id = %s AND id = ANY(%s::uuid[]) AND map_x IS NOT NULL AND map_y IS NOT NULL",
         (team_id, ids)).fetchall()
     by_id = {r["id"]: r for r in rows}
@@ -166,20 +168,21 @@ def place_new(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str, item
         return None
     x = float(np.mean([r["map_x"] for r in near]) + rng.normal(0, JITTER))
     y = float(np.mean([r["map_y"] for r in near]) + rng.normal(0, JITTER))
+    z = float(np.mean([r["map_z"] for r in near]) + rng.normal(0, JITTER))
     clusters = Counter(r["cluster_id"] for r in near if r["cluster_id"])
     cluster = clusters.most_common(1)[0][0] if clusters else None
     with conn.transaction():
         placed = conn.execute(
-            "UPDATE items SET map_x = %s, map_y = %s, cluster_id = %s "
+            "UPDATE items SET map_x = %s, map_y = %s, map_z = %s, cluster_id = %s "
             "WHERE id = %s AND team_id = %s AND map_x IS NULL RETURNING id",
-            (x, y, cluster, item_id, team_id)).fetchone()
+            (x, y, z, cluster, item_id, team_id)).fetchone()
         if not placed:
             return None
         if cluster:
             conn.execute("UPDATE clusters SET size = size + 1 WHERE id = %s AND team_id = %s", (cluster, team_id))
         conn.execute("INSERT INTO events (team_id, kind, payload) VALUES (%s, 'map.updated', %s)",
                      (team_id, json.dumps({"placed_item_id": item_id})))
-    return {"x": x, "y": y, "cluster_id": cluster, "neighbours": len(near)}
+    return {"x": x, "y": y, "z": z, "cluster_id": cluster, "neighbours": len(near)}
 
 
 def due(conn: psycopg.Connection) -> list[str]:

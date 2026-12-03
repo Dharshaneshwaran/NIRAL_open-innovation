@@ -1190,6 +1190,7 @@ components:
                 minItems: 2
                 maxItems: 2
                 items: { type: number }
+              center_z: { type: [number, "null"], description: "3D centre (migration 0006); null for runs before it." }
         points:
           type: array
           items:
@@ -1199,6 +1200,7 @@ components:
               id: { type: string, format: uuid }
               x: { type: number }
               y: { type: number }
+              z: { type: [number, "null"], description: "3D layout (migration 0006); null until the next map run." }
               cluster_id: { type: [string, "null"], format: uuid }
               type: { $ref: "#/components/schemas/ItemType" }
               title: { type: [string, "null"] }

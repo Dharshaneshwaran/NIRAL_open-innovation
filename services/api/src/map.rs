@@ -31,6 +31,7 @@ pub struct Cluster {
     keywords: Vec<String>,
     size: i32,
     center: [f32; 2],
+    center_z: Option<f32>,
 }
 
 #[derive(Serialize)]
@@ -38,6 +39,7 @@ pub struct Point {
     id: Uuid,
     x: f32,
     y: f32,
+    z: Option<f32>,
     cluster_id: Option<Uuid>,
     #[serde(rename = "type")]
     item_type: String,
@@ -71,13 +73,16 @@ pub async fn get_map(
     )
     .bind(ctx.team_id)
     .fetch_optional(&st.db);
-    let clusters_q = sqlx::query_as::<_, (Uuid, String, Vec<String>, i32, f32, f32)>(
-        "SELECT id, label, keywords, size, center_x, center_y FROM clusters WHERE team_id = $1 ORDER BY size DESC",
+    let clusters_q = sqlx::query_as::<_, (Uuid, String, Vec<String>, i32, f32, f32, Option<f32>)>(
+        "SELECT id, label, keywords, size, center_x, center_y, center_z FROM clusters WHERE team_id = $1 ORDER BY size DESC",
     )
     .bind(ctx.team_id)
     .fetch_all(&st.db);
-    let points_q = sqlx::query_as::<_, (Uuid, f32, f32, Option<Uuid>, String, Option<String>, Option<String>, String)>(
-        "SELECT id, map_x, map_y, cluster_id, type::text, title, thumbnail_key, saved_by FROM items
+    let points_q = sqlx::query_as::<
+        _,
+        (Uuid, f32, f32, Option<f32>, Option<Uuid>, String, Option<String>, Option<String>, String),
+    >(
+        "SELECT id, map_x, map_y, map_z, cluster_id, type::text, title, thumbnail_key, saved_by FROM items
           WHERE team_id = $1 AND status = 'ready' AND map_x IS NOT NULL AND map_y IS NOT NULL
             AND ($2::text[] IS NULL OR type::text = ANY($2)) AND ($3::text IS NULL OR saved_by = $3)",
     )
@@ -100,21 +105,23 @@ pub async fn get_map(
         map_run,
         clusters: clusters
             .into_iter()
-            .map(|(id, label, keywords, size, cx, cy)| Cluster {
+            .map(|(id, label, keywords, size, cx, cy, cz)| Cluster {
                 id,
                 label,
                 keywords,
                 size,
                 center: [cx, cy],
+                center_z: cz,
             })
             .collect(),
         points: points
             .into_iter()
             .map(
-                |(id, x, y, cluster_id, item_type, title, thumb, saved_by)| Point {
+                |(id, x, y, z, cluster_id, item_type, title, thumb, saved_by)| Point {
                     id,
                     x,
                     y,
+                    z,
                     cluster_id,
                     item_type,
                     title,
