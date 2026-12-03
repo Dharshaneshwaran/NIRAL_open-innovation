@@ -65,7 +65,7 @@ Save, Collections, Map (only if time — Compose `Canvas`).
 Backend implementation notes (from repository issue #1):
 
 - Development authentication uses `Authorization: Bearer <HYPERMIND_DEV_TOKEN>`. Real email/password sign-in and token refresh are not implemented yet. The token is a secret: request it privately and never commit it.
-- Use `http://10.0.2.2:8080` from the Android emulator. For a USB phone, run `adb reverse tcp:8080 tcp:8080` and use `http://127.0.0.1:8080`.
+- Use `http://10.0.2.2:8080` from the Android emulator. For a USB phone, run `adb reverse tcp:8080 tcp:8080` and use `http://127.0.0.1:8080`. The app selects the default address based on emulator vs physical device.
 - Call `GET /v1/me` without `X-Team-Id`, then let the user select one of `teams[]`. Send the chosen UUID in `X-Team-Id` on team routes.
 - `GET /v1/items?limit=30` lists the selected team's library. Poll every 3 seconds while any item is `queued` or `processing`; SSE is not implemented yet.
 - `POST /v1/items` accepts exactly one of `url` or `text`, plus optional `shared_text`, `note`, and `tags`. Handle `409 duplicate` as an already-saved item.

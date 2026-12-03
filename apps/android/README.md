@@ -9,8 +9,8 @@ Open this folder in Android Studio and let it sync (it downloads Gradle and depe
 ## Connect to the development API
 
 - Start the Rust API using the backend developer's local setup and ask them privately for the development token. Do not commit or paste the token into source files or issues; the app keeps it in memory for the current session.
-- Android emulator API address: `http://10.0.2.2:8080`.
-- USB-connected phone: run `adb reverse tcp:8080 tcp:8080` and use `http://127.0.0.1:8080`.
+- Android emulator API address: `http://10.0.2.2:8080` (the app detects emulators and uses this by default).
+- USB-connected phone: run `adb reverse tcp:8080 tcp:8080`; the app detects a physical phone and defaults to `http://127.0.0.1:8080`.
 - Enter the API address and development token on the app's Connect screen. Real email/password sign-in is not available yet.
 - The app loads teams from `GET /v1/me`, then sends the selected team in `X-Team-Id` for team routes. It lists items and saves one URL or text note with optional note/tags. It refreshes every 3 seconds while an item is queued or processing.
 - Uploads, screenshots and share-sheet capture are not connected yet. Do not call `/v1/uploads` until the storage flow is ready.

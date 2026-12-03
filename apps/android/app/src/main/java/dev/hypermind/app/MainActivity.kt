@@ -1,6 +1,7 @@
 package dev.hypermind.app
 
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -68,7 +71,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HyperMindApp() {
-    var baseUrl by remember { mutableStateOf("http://10.0.2.2:8080") }
+    val defaultApiAddress = remember { defaultApiBaseUrl() }
+    var baseUrl by remember { mutableStateOf(defaultApiAddress) }
     var token by remember { mutableStateOf("") }
     var client by remember { mutableStateOf<ApiClient?>(null) }
     var user by remember { mutableStateOf<SessionUser?>(null) }
@@ -104,6 +108,11 @@ fun HyperMindApp() {
                     onTokenChange = { token = it },
                     error = error,
                     busy = busy,
+                    connectionHint = if (defaultApiAddress.contains("10.0.2.2")) {
+                        "Emulator detected: use http://10.0.2.2:8080."
+                    } else {
+                        "Phone detected: keep USB connected and run adb reverse tcp:8080 tcp:8080; use http://127.0.0.1:8080."
+                    },
                     onSignIn = {
                         val url = normalizeApiBaseUrl(baseUrl)
                         val enteredToken = token.trim()
@@ -215,11 +224,16 @@ private fun SignInScreen(
     onTokenChange: (String) -> Unit,
     error: String?,
     busy: Boolean,
+    connectionHint: String,
     onSignIn: () -> Unit,
 ) {
     Scaffold(containerColor = Canvas) { contentPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(contentPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text("HYPERMIND", style = MaterialTheme.typography.labelMedium, color = Green, fontWeight = FontWeight.Bold)
@@ -255,7 +269,7 @@ private fun SignInScreen(
                 else Text("Connect")
             }
             Spacer(Modifier.height(10.dp))
-            Text("Emulator: http://10.0.2.2:8080 · USB phone: run adb reverse tcp:8080 tcp:8080, then use http://127.0.0.1:8080", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(connectionHint, color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -441,8 +455,17 @@ private fun timeAgo(value: String): String {
     }
 }
 
+private fun defaultApiBaseUrl(): String {
+    val isEmulator = Build.FINGERPRINT.startsWith("generic") ||
+        Build.FINGERPRINT.startsWith("unknown") ||
+        Build.MODEL.contains("Emulator", ignoreCase = true) ||
+        Build.MODEL.contains("Android SDK", ignoreCase = true) ||
+        Build.PRODUCT.contains("sdk", ignoreCase = true)
+    return if (isEmulator) "http://10.0.2.2:8080" else "http://127.0.0.1:8080"
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun HyperMindPreview() {
-    MaterialTheme { SignInScreen("http://10.0.2.2:8080", {}, "", {}, null, false, {}) }
+    MaterialTheme { SignInScreen("http://127.0.0.1:8080", {}, "", {}, null, false, "Phone setup", {}) }
 }

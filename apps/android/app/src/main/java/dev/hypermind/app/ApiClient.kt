@@ -2,6 +2,7 @@ package dev.hypermind.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -127,6 +128,11 @@ class ApiClient(baseUrl: String, private val token: String) {
                 throw ApiException(status, message)
             }
             return response ?: JSONObject()
+        } catch (error: IOException) {
+            throw ApiException(
+                0,
+                "Can't reach the API at $baseUrl. Start the backend on your computer and check the USB port forward.",
+            )
         } finally {
             connection.disconnect()
         }
