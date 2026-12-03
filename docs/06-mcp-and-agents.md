@@ -26,6 +26,8 @@ file are in `tools/agent-config/`. Skills can be saved as text with `type_hint: 
 
 **Relevance (2026-12-03):** MCP searches keep only dense matches with cosine similarity >= 0.78 (measured on team root: relevant docs 0.86-0.91, unrelated articles about 0.77). References use meaning only (no keyword prefetch) and keep hits within half of the best fused score; docs and skills keep keyword search. Docs found for several libraries are shown once. Tune with V28.
 
+**Doc sections (2026-12-03):** `ground` and `find_docs` return the whole section under the matched heading (up to 3,500 characters, overlap removed), with code blocks; a match on the title/tags chunk shows the page's first section. The brief tells the agent to call `get_item` for the whole page and to check versions against what the project installs, because saved docs can be older than the tools. The worker keeps code blocks: it swaps each code widget for a marker before trafilatura and restores the code afterwards (fenced in docs).
+
 ## 2. Authentication
 
 - Each member creates a personal token in the web app (`POST /v1/tokens`), e.g. named
