@@ -9,4 +9,4 @@ cargo test
 cargo run            # listens on 127.0.0.1:8080, override with HYPERMIND_API_ADDR
 ```
 
-Not yet compiled: on the setup PC, Windows Application Control blocks cargo build scripts (os error 4551). Build on macOS/Linux or after an exception is granted.
+Verified on the setup PC on 2026-12-03 with cargo 1.100.0: `cargo test` (2 passed), `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` all pass. If an editor's rust-analyzer locks files in `target/`, use another build folder: `CARGO_TARGET_DIR=target/cli cargo test`.
