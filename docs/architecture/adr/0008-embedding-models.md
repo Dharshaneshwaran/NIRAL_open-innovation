@@ -26,8 +26,9 @@ Constraints from the architecture:
 
 The highest-scoring open models on public leaderboards in late 2026 are large
 (for example Qwen3-Embedding-8B, 8B parameters) and need a GPU. We measured on the team's
-Windows PC (AMD, 16 logical CPUs, no GPU, Python 3.11.9, fastembed 0.9.1, onnxruntime
-1.32.0) with a 50-chunk sample. These are speed checks on one machine, not quality
+Windows PC (AMD Ryzen 7 6800H, 8 cores / 16 threads, 15.3 GB RAM, Python 3.11.9, fastembed 0.9.1,
+onnxruntime 1.32.0, **CPU only**) with a 50-chunk sample. The PC also has an NVIDIA RTX 3050 Laptop
+GPU (4 GB); it was not used, see "GPU" below. These are speed checks on one machine, not quality
 benchmarks.
 
 | Model (fastembed id) | Dims | Licence | One query | 50 chunks of ~80 tokens |
@@ -75,6 +76,25 @@ Rules:
   search never embeds long text.
 - Changing a model means a new collection name (e.g. `chunks_v2`) and a full re-index
   from Postgres (`tools/reindex`). There is no in-place model swap.
+
+## Measured search speed (2026-12-03, same PC, CPU)
+
+| Step | Median | p95 |
+|---|---|---|
+| granite query vector (384) | 5.0 ms | 5.3 ms |
+| SigLIP 2 text query vector (768) | 27.4 ms | 31.6 ms |
+| Both, one search | 36.9 ms | 39.9 ms |
+
+Ingestion: granite about 98 chunks/s (64 chunks of ~60 tokens), SigLIP 2 about 9 images/s.
+Query embedding uses under 5 % of the 800 ms search budget, so the CPU is fast enough.
+
+## GPU
+
+Not needed for the targets above. `onnxruntime-gpu` 1.32.0 depends on CUDA 13 packages, and
+CUDA 13 needs NVIDIA driver 580 or newer (NVIDIA CUDA release notes, Table 3). The PC has
+driver 566.07 (CUDA 12.7), so GPU inference would first need a driver update. It would mainly
+speed up image embedding during ingestion, or allow a larger text model such as
+Qwen3-Embedding-0.6B.
 
 ## Rejected for now
 
