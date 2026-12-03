@@ -23,6 +23,8 @@ class Embedder(Protocol):
 
     def embed_queries(self, texts: list[str], kinds: list[Kind]) -> dict[str, list[list[float]]]: ...
 
+    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
 
 def l2_normalize(vectors: np.ndarray) -> np.ndarray:
     """Scale each row to length 1. granite-small-r2 output is not normalised (model card)."""
@@ -60,3 +62,12 @@ class FastEmbedEmbedder:
             if any(len(v) != DIMS[kind] for v in vecs):
                 raise RuntimeError(f"{kind}: unexpected vector size")
         return out
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """Text vectors for stored chunks and item map documents (same model as text queries)."""
+        if not texts:
+            return []
+        vecs = l2_normalize(np.stack(list(self._text.embed(texts, batch_size=32))))
+        if vecs.shape[1] != DIMS["text"]:
+            raise RuntimeError("text: unexpected vector size")
+        return vecs.tolist()

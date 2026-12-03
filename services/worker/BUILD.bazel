@@ -8,6 +8,7 @@ exports_files(["requirements.lock"])
 py_library(
     name = "worker_lib",
     srcs = glob(["src/hypermind_worker/**/*.py"]),
+    data = ["src/hypermind_worker/docs_hosts.txt"],
     imports = ["src"],
     deps = [
         requirement("fastapi"),
@@ -16,6 +17,8 @@ py_library(
         requirement("psycopg"),
         requirement("fastembed"),
         requirement("numpy"),
+        requirement("trafilatura"),
+        requirement("httpx"),
     ],
 )
 
@@ -30,6 +33,7 @@ py_test(
     name = "worker_test",
     size = "small",
     srcs = ["tests/test_health.py"],
+    # test_ingest.py runs natively with uv (pytest); add a py_test for it when V15 is fixed.
     # On native Windows, native wheels (pydantic_core) fail to import under rules_python 2.5.2
     # (docs/15-open-decisions.md V15). The worker host is Linux/macOS; run natively there with uv on Windows.
     target_compatible_with = select({

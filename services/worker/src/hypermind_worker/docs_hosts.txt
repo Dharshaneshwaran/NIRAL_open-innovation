@@ -1,0 +1,6 @@
+# Docs hosts for classification (docs/05-ingestion.md section 3, stage 1).
+# One entry per line: host or host/path-prefix. Hosts starting with docs. or developer.,
+# *.readthedocs.io and any path containing /docs/ are already treated as docs.
+# Entries below are the examples named in doc 05; extend as the team saves docs.
+nextjs.org/docs
+react.dev

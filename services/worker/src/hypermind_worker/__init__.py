@@ -75,12 +75,30 @@ def create_app(internal_key: str, embedder_factory: Callable[[], Embedder]) -> F
 
 
 def main() -> None:
+    import logging
+    import threading
+
     import uvicorn
+    from qdrant_client import QdrantClient
 
     from hypermind_worker.embeddings import FastEmbedEmbedder
+    from hypermind_worker.jobs import run_forever
 
-    app = create_app(os.environ.get("INTERNAL_KEY", ""), FastEmbedEmbedder)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    internal_key = os.environ.get("INTERNAL_KEY", "")
+    embedder = FastEmbedEmbedder()  # loaded once, shared by the HTTP app and the job loop
+    app = create_app(internal_key, lambda: embedder)
+
+    stop = threading.Event()
+    if os.environ.get("WORKER_JOBS", "1") != "0":
+        qdrant = QdrantClient(url=os.environ["QDRANT_URL"], api_key=os.environ["QDRANT_API_KEY"], timeout=30)
+        threading.Thread(target=run_forever, args=(os.environ["DATABASE_URL"], qdrant, embedder, stop),
+                         name="job-loop", daemon=True).start()
+
     # Internal service: localhost by default (04 section 4).
     host = os.environ.get("WORKER_HOST", "127.0.0.1")
     port = int(os.environ.get("WORKER_PORT", "8081"))
-    uvicorn.run(app, host=host, port=port)
+    try:
+        uvicorn.run(app, host=host, port=port)
+    finally:
+        stop.set()

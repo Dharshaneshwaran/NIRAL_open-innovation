@@ -18,3 +18,12 @@ uv run --env-file ../../.env python -m hypermind_worker.qdrant_setup
 ```
 
 Bazel: `bazel test //services/worker:worker_test` (Linux/macOS; skipped on native Windows, 15-open-decisions V15).
+
+## Job loop (05-ingestion.md)
+
+Started with the HTTP app (disable with `WORKER_JOBS=0`). Polls Neon every 2 s, claims one queued item with `FOR UPDATE SKIP LOCKED`, then:
+normalise URL -> classify (stage 1 rules, then og:type / JSON-LD / word count) -> fetch (15 s, 5 MB, max 5 redirects, every hop checked against private IP ranges) -> trafilatura extract -> chunk (~1,600 chars on paragraphs with 1-paragraph overlap; docs split by h1-h3 with heading path) -> granite vectors -> Neon `chunks` -> Qdrant `chunks_v1` + `items_v1` (old points of the item deleted first) -> `ready` + `item.updated` event.
+
+Supported now: `article`, `docs`, `page` links and text items. Other types (reel, video, social_post, repo, document, uploads) are marked `failed` with a clear message until their extractors exist. Retries: network/5xx errors up to 3 attempts with 30 s / 2 min backoff; blocked addresses and 4xx fail at once.
+
+Verified 2026-12-03 against Neon + Qdrant with real URLs: a Next.js docs page (16 chunks) and a Wikipedia article (10 chunks) became `ready` and were found by hybrid search; a reel URL and `127.0.0.1` were rejected; another team's filter saw 0 points; test data deleted afterwards.

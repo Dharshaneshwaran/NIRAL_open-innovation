@@ -25,6 +25,11 @@ normalise → classify → extract (type-specific) → build map document
 → write points to Qdrant (03 section 4) → set indexed_at, status ready → event
 ```
 
+**Implementation status (2026-12-03):** `services/worker` implements sections 2-5 for `article`,
+`docs` and `page` links and text items. Other types are marked `failed` with a user-safe message
+until their extractors are built. The worker's `User-Agent` includes the repository URL as contact
+information (Wikipedia returned 403 without it).
+
 ## 2. URL normalisation
 
 1. Trim whitespace. If the shared text contains a URL but no `url` was sent, take the
@@ -71,7 +76,7 @@ when the user saves a skill. [OPEN: obtain the team's real skill files (`ponytai
 | Path ends with `.pdf` | `document` |
 | Host in docs allow-list (e.g. `nextjs.org/docs`, `react.dev`, `docs.*`, `developer.*`, `*.readthedocs.io`) or path contains `/docs/` | `docs` |
 
-The docs allow-list is a config file (`services/worker/config/docs_hosts.txt`) so the team
+The docs allow-list is a config file (`services/worker/src/hypermind_worker/docs_hosts.txt`) so the team
 can extend it without code changes.
 
 ### Stage 2 — fetch and inspect (unknown hosts only)

@@ -318,7 +318,7 @@ v1.16 and per-prefetch weights as of v1.17 [OPEN: tune only if results look unba
 UPDATE items SET status = 'processing', locked_at = now(), attempts = attempts + 1
 WHERE id = (
   SELECT id FROM items
-  WHERE status = 'queued'
+  WHERE (status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))  -- 0002
      OR (status = 'processing' AND locked_at < now() - interval '10 minutes')  -- stale lock
   ORDER BY created_at
   FOR UPDATE SKIP LOCKED
@@ -327,7 +327,10 @@ WHERE id = (
 RETURNING *;
 ```
 
-Items with `attempts >= 3` are set to `failed` instead of being retried.
+Items with `attempts >= 3` are set to `failed` instead of being retried. A failed attempt below
+that sets `status = 'queued'` and `next_attempt_at = now() + 30 s` (after attempt 1) or `+ 2 min`
+(after attempt 2) (migration `0002_retry_backoff.sql`). The claim is the one query that reads
+across teams; every later query for the claimed item uses its `team_id`.
 
 ## 7. Data retention and deletion
 
