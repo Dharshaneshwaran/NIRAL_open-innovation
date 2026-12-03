@@ -7,6 +7,7 @@ mod items;
 mod mcp;
 mod search;
 mod sessions;
+mod storage;
 mod tokens;
 mod urls;
 mod worker;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub members: Arc<auth::MemberCache>,
     pub mcp_limits: Arc<mcp::RateLimiter>,
     pub login_limits: Arc<sessions::LoginLimiter>,
+    pub storage: Option<storage::Storage>,
 }
 
 /// Builds the HTTP router. Kept separate from `main` so tests can call it directly.
@@ -170,6 +172,7 @@ async fn main() {
         members: Arc::default(),
         mcp_limits: Arc::default(),
         login_limits: Arc::default(),
+        storage: storage::Storage::from_env(),
     };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -207,6 +210,7 @@ mod tests {
             members: Arc::default(),
             mcp_limits: Arc::default(),
             login_limits: Arc::default(),
+            storage: None,
         }
     }
 

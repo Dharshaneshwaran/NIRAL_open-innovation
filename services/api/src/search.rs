@@ -362,7 +362,7 @@ pub async fn search_core(
     };
     // Load from Neon, again filtered by team (a Qdrant mistake cannot leak another team's rows).
     let (summaries, snippets, images) =
-        tokio::try_join!(load_summaries(&st.db, team, &ids), snippets_q, images_q)?;
+        tokio::try_join!(load_summaries(st, team, &ids), snippets_q, images_q)?;
     tracing::debug!(
         embed_ms = t_embed.as_millis() as u64,
         qdrant_ms = t_qdrant.as_millis() as u64,

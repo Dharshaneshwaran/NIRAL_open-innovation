@@ -32,6 +32,7 @@ def test_url_hash_is_sha256_hex():
     "url, expected",
     [
         ("https://instagram.com/reel/ABC", "reel"),
+        ("https://instagram.com/instagram/reel/DgdXP7MBPFz", "reel"),
         ("https://youtube.com/watch?v=1", "video"),
         ("https://youtu.be/1", "video"),
         ("https://x.com/u/status/1", "social_post"),

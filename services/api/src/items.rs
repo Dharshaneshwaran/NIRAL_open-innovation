@@ -76,6 +76,7 @@ pub struct ItemSummary {
 
 #[derive(sqlx::FromRow)]
 struct SummaryRow {
+    thumbnail_key: Option<String>,
     id: Uuid,
     item_type: String,
     status: String,
@@ -92,8 +93,10 @@ struct SummaryRow {
     cluster_label: Option<String>,
 }
 
-impl From<SummaryRow> for ItemSummary {
-    fn from(r: SummaryRow) -> Self {
+impl SummaryRow {
+    /// Converts a row, signing the thumbnail link when object storage is configured.
+    fn into_summary(self, st: &AppState) -> ItemSummary {
+        let r = self;
         ItemSummary {
             id: r.id,
             item_type: r.item_type,
@@ -102,7 +105,10 @@ impl From<SummaryRow> for ItemSummary {
             title: r.title,
             source_domain: r.source_domain,
             url: r.url,
-            thumbnail_url: None, // object storage not set up yet (V4)
+            thumbnail_url: r
+                .thumbnail_key
+                .as_deref()
+                .and_then(|k| st.storage.as_ref()?.signed_get(k)),
             summary: r.summary,
             tags: r.tags,
             saved_by: SavedBy {
@@ -119,7 +125,7 @@ impl From<SummaryRow> for ItemSummary {
 }
 
 const SUMMARY_SELECT: &str = "SELECT i.id, i.type::text AS item_type, i.status::text AS status,
-       i.extraction_status::text AS extraction_status, i.title, i.source_domain, i.url, i.summary, i.tags,
+       i.extraction_status::text AS extraction_status, i.title, i.source_domain, i.url, i.summary, i.tags, i.thumbnail_key,
        i.saved_by, m.display_name, i.created_at, c.id AS cluster_id, c.label AS cluster_label
   FROM items i
   LEFT JOIN members m ON m.team_id = i.team_id AND m.user_id = i.saved_by
@@ -127,7 +133,7 @@ const SUMMARY_SELECT: &str = "SELECT i.id, i.type::text AS item_type, i.status::
 
 /// Loads summaries for the given ids in this team (used by search). Order is not preserved.
 pub async fn load_summaries(
-    db: &sqlx::PgPool,
+    st: &AppState,
     team: Uuid,
     ids: &[Uuid],
 ) -> Result<Vec<ItemSummary>, ApiError> {
@@ -135,13 +141,13 @@ pub async fn load_summaries(
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{SUMMARY_SELECT} WHERE i.team_id = $1 AND i.id = ANY($2)")))
         .bind(team)
         .bind(ids)
-        .fetch_all(db)
+        .fetch_all(&st.db)
         .await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+    Ok(rows.into_iter().map(|r| r.into_summary(st)).collect())
 }
 
-async fn load_summary(db: &sqlx::PgPool, team: Uuid, id: Uuid) -> Result<ItemSummary, ApiError> {
-    load_summaries(db, team, &[id])
+async fn load_summary(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemSummary, ApiError> {
+    load_summaries(st, team, &[id])
         .await?
         .pop()
         .ok_or_else(ApiError::not_found)
@@ -300,7 +306,7 @@ pub async fn create_item_core(
         .await?;
     tx.commit().await?;
 
-    load_summary(&st.db, team, id).await
+    load_summary(st, team, id).await
 }
 
 /// ItemDetail in api/openapi.yaml.
@@ -380,12 +386,38 @@ pub async fn load_detail(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemDeta
     .bind(id)
     .bind(team)
     .fetch_all(&st.db);
-    let (summary, d, chunks, collections) = tokio::try_join!(
-        load_summary(&st.db, team, id),
+    let images_q = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            Option<String>,
+            Option<i32>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT id, role::text, storage_key, frame_ms, ocr_text, description FROM images
+          WHERE item_id = $1 AND team_id = $2 ORDER BY frame_ms NULLS FIRST",
+    )
+    .bind(id)
+    .bind(team)
+    .fetch_all(&st.db);
+    let (summary, d, chunks, collections, image_rows) = tokio::try_join!(
+        load_summary(st, team, id),
         async { detail_q.await.map_err(ApiError::from) },
         async { chunks_q.await.map_err(ApiError::from) },
         async { collections_q.await.map_err(ApiError::from) },
+        async { images_q.await.map_err(ApiError::from) },
     )?;
+    // Only images with a stored file are listed (ItemImage.url is required in api/openapi.yaml).
+    let images = image_rows
+        .into_iter()
+        .filter_map(|(id, role, key, frame_ms, ocr_text, description)| {
+            let url = st.storage.as_ref()?.signed_get(key.as_deref()?)?;
+            Some(serde_json::json!({ "id": id, "role": role, "url": url, "frame_ms": frame_ms, "ocr_text": ocr_text, "description": description }))
+        })
+        .collect();
     let d = d.ok_or_else(ApiError::not_found)?;
     Ok(ItemDetail {
         summary,
@@ -397,7 +429,7 @@ pub async fn load_detail(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemDeta
         card: d.card,
         error: d.error,
         chunks,
-        images: vec![],
+        images,
         collections,
     })
 }
@@ -480,7 +512,7 @@ pub async fn list_items(
     .bind(limit + 1)
     .fetch_all(&st.db)
     .await?;
-    let mut items: Vec<ItemSummary> = rows.into_iter().map(Into::into).collect();
+    let mut items: Vec<ItemSummary> = rows.into_iter().map(|r| r.into_summary(&st)).collect();
     let next_cursor = if items.len() as i64 > limit {
         items.truncate(limit as usize);
         items

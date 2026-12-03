@@ -44,6 +44,7 @@ export type ItemDetail = ItemSummary & {
   published_at: string | null
   error: string | null
   chunks: Chunk[]
+  images: { id: string; role: string; url: string; frame_ms: number | null; ocr_text: string | null }[]
   collections: { id: string; name: string }[]
 }
 

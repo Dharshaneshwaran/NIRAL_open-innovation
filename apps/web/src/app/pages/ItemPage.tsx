@@ -67,6 +67,28 @@ export function ItemPage() {
               </CardContent>
             </Card>
 
+            {item.images.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Frames</CardTitle>
+                  <span className="text-xs text-muted-foreground">{item.images.length} images</span>
+                </CardHeader>
+                <CardContent>
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {item.images.map(img => (
+                      <li key={img.id} className="space-y-1">
+                        <img src={img.url} alt={img.ocr_text ?? 'Video frame'} loading="lazy" className="aspect-[9/16] w-full rounded-lg border border-border bg-muted object-cover" />
+                        <p className="text-xs text-muted-foreground">
+                          {img.frame_ms != null ? clock(img.frame_ms) : img.role}
+                          {img.ocr_text && ` · ${img.ocr_text.slice(0, 60)}`}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            )}
+
             <Card>
               <CardHeader>
                 <CardTitle>Extracted content</CardTitle>

@@ -23,6 +23,7 @@ py_library(
         requirement("faster-whisper"),
         requirement("rapidocr"),
         requirement("av"),
+        requirement("boto3"),
     ],
 )
 

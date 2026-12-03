@@ -23,7 +23,7 @@ from hypermind_worker.extract import (
     split_paragraphs,
     split_sections,
 )
-from hypermind_worker import media
+from hypermind_worker import media, storage
 from hypermind_worker.links import FetchError, classify_url, fetch, normalize_url, url_hash
 
 log = logging.getLogger("hypermind.jobs")
@@ -106,7 +106,7 @@ def extract_media(url: str, item_type: str) -> Extracted:
     seen: set[str] = set()
     for f in m.frames:  # one OCR chunk per frame, repeated on-screen text only once
         text = f.ocr_text.strip()
-        if len(text) >= 3 and text not in seen:
+        if sum(ch.isalpha() for ch in text) >= 3 and text not in seen:  # skip noise like "000000"
             seen.add(text)
             parts.append(Part("ocr", text, None, f.frame_ms, f.frame_ms))
     spoken_or_shown = bool(m.cues) or bool(seen)
@@ -115,7 +115,11 @@ def extract_media(url: str, item_type: str) -> Extracted:
     if not m.cues and item_type == "reel":
         notes.append("No speech found in this reel; using caption and on-screen text")
     date = f"{m.upload_date[:4]}-{m.upload_date[4:6]}-{m.upload_date[6:]}" if m.upload_date and len(m.upload_date) == 8 else None
-    return Extracted(item_type, m.title, m.uploader, date, parts, status, "; ".join(notes) or None,
+    # Instagram titles are generic ("Video by <account>"); the caption's first line says more.
+    title = m.title
+    if (not title or title.lower().startswith("video by ")) and m.description:
+        title = note_title(m.description) or title
+    return Extracted(item_type, title, m.uploader, date, parts, status, "; ".join(notes) or None,
                      int(m.duration_s * 1000) if m.duration_s else None, m.frames, workdir)
 
 
@@ -154,6 +158,13 @@ def store(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedder, it
     chunk_vecs = embedder.embed_documents([(p.heading + "\n" if p.heading else "") + p.content for p in parts])
     item_vec = embedder.embed_documents([map_document(ex.title, item["note"], parts)])[0]
     frame_vecs = embedder.embed_images([str(f.path) for f in ex.frames])
+    # Upload frames before the database transaction; the first frame is also the thumbnail.
+    frame_keys: list[str | None] = [None] * len(ex.frames)
+    if ex.frames and storage.enabled():
+        frame_keys = [storage.new_key(team, item_id) for _ in ex.frames]
+        for f, key in zip(ex.frames, frame_keys):
+            storage.upload(key, f.path)
+    thumbnail_key = frame_keys[0] if frame_keys else None
 
     # 1. Neon rows (replace earlier chunks of this item on retry).
     with conn.transaction():
@@ -166,22 +177,26 @@ def store(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedder, it
             ).fetchone()["id"]
             for i, p in enumerate(parts)
         ]
-        # Frames have OCR text and a vector but no stored file until object storage exists (V4, 0004).
+        # Frames: OCR text + vector always; the JPEG goes to object storage when configured (V4).
+        old_keys = [r["storage_key"] for r in conn.execute(
+            "SELECT storage_key FROM images WHERE item_id = %s AND team_id = %s AND storage_key IS NOT NULL", (item_id, team))]
+        old_keys += [r["thumbnail_key"] for r in conn.execute(
+            "SELECT thumbnail_key FROM items WHERE id = %s AND team_id = %s AND thumbnail_key IS NOT NULL", (item_id, team))]
         conn.execute("DELETE FROM images WHERE item_id = %s AND team_id = %s", (item_id, team))
         image_ids = [
             str(conn.execute(
-                "INSERT INTO images (item_id, team_id, role, frame_ms, width, height, ocr_text) "
-                "VALUES (%s, %s, 'frame', %s, %s, %s, %s) RETURNING id",
-                (item_id, team, f.frame_ms, f.width, f.height, f.ocr_text or None),
+                "INSERT INTO images (item_id, team_id, role, storage_key, frame_ms, width, height, ocr_text) "
+                "VALUES (%s, %s, 'frame', %s, %s, %s, %s, %s) RETURNING id",
+                (item_id, team, key, f.frame_ms, f.width, f.height, f.ocr_text or None),
             ).fetchone()["id"])
-            for f in ex.frames
+            for f, key in zip(ex.frames, frame_keys)
         ]
         conn.execute(
-            """UPDATE items SET type = %s, title = %s, author = %s, published_at = %s, source_domain = %s, duration_ms = %s,
+            """UPDATE items SET type = %s, title = %s, author = %s, published_at = %s, source_domain = %s, duration_ms = %s, thumbnail_key = %s,
                    url_normalized = COALESCE(url_normalized, %s),
                    url_hash = COALESCE(url_hash, %s)
                WHERE id = %s AND team_id = %s""",
-            (ex.item_type, ex.title, ex.author, _date(ex.published_at), domain, ex.duration_ms,
+            (ex.item_type, ex.title, ex.author, _date(ex.published_at), domain, ex.duration_ms, thumbnail_key,
              final_norm, url_hash(final_norm) if final_norm else None, item_id, team),
         )
 
@@ -202,6 +217,8 @@ def store(conn: psycopg.Connection, qdrant: QdrantClient, embedder: Embedder, it
             for iid, vec, f in zip(image_ids, frame_vecs, ex.frames)
         ])
     qdrant.upsert(ITEMS, wait=True, points=[models.PointStruct(id=item_id, vector={"text": item_vec}, payload=base)])
+
+    storage.delete([k for k in old_keys if k not in frame_keys])  # files from an earlier run of this item
 
     # 3. Ready + event for SSE.
     with conn.transaction():
