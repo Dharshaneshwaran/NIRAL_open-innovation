@@ -8,7 +8,7 @@ they write code.
 
 ## 2. The problem (short form)
 
-The full problem statement is in `../problem-statement/problem-statement.tex`.
+The full problem statement is in `problem-statement/problem-statement.tex`.
 
 1. **Saved content is scattered and unsearchable.** Team members save reels, posts on
    X / Threads / Reddit / dev.to, articles, docs and UI references across many apps.

@@ -2,8 +2,8 @@
 
 This folder holds the product, pipeline, client and delivery documents. The system
 architecture (components, stack, data model, API, visualizer maths, Bazel, security and
-decision records) is in [`../architecture/`](../architecture/README.md). The problem
-statement is in [`../problem-statement/`](../problem-statement/).
+decision records) is in [`architecture/`](architecture/README.md). The problem
+statement is in [`problem-statement/`](problem-statement/).
 
 | # | Document | What it answers |
 |---|----------|-----------------|
@@ -18,7 +18,7 @@ statement is in [`../problem-statement/`](../problem-statement/).
 | 15 | [Open decisions](15-open-decisions.md) | Everything not yet decided or verified |
 
 Documents are numbered across both folders so that references such as "see 04 §3.7"
-stay unambiguous: 01–04 and 10–12 are in `../architecture/`, the rest are here.
+stay unambiguous: 01–04 and 10–12 are in `architecture/`, the rest are here.
 
 ## Conventions
 

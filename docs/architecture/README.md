@@ -26,8 +26,8 @@ system. The Markdown files are the detailed specification the team builds from.
 | [0006](adr/0006-mcp-in-api.md) | MCP server inside the Rust API, with a `ground` tool |
 
 Product, pipeline, client and delivery documents (00, 05–09, 13–15) are in
-[`../docs/`](../docs/README.md). Open items are tracked in
-[`../docs/15-open-decisions.md`](../docs/15-open-decisions.md).
+[`docs/`](../README.md). Open items are tracked in
+[`../15-open-decisions.md`](../15-open-decisions.md).
 
 ## Rebuilding the PDF
 
