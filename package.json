@@ -1,5 +1,12 @@
 {
   "name": "hypermind",
   "private": true,
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "build": "bazelisk build //...",
+    "test": "bazelisk test //..."
+  },
+  "devDependencies": {
+    "@bazel/bazelisk": "1.28.1"
+  }
 }

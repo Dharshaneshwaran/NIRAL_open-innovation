@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "hypermind",
+      "devDependencies": {
+        "@bazel/bazelisk": "^1.28.1",
+      },
+    },
+  },
+  "packages": {
+    "@bazel/bazelisk": ["@bazel/bazelisk@1.28.1", "", { "bin": { "bazelisk": "bazelisk.js", "bazel": "bazelisk.js" } }, "sha512-K21x83NXOtd0yb2qzjMES3UV4xEWZ1q1vnXFhADA1u7IoiMVQkJAVQRK3oZ5txpnrGafY15HS+YYr2nmsEP4Tg=="],
+  }
+}

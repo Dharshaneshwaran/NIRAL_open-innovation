@@ -55,7 +55,7 @@ result and the date when resolved.
 | V20 | pgvector HNSW + `WHERE` filter returns enough rows at our scale; `hnsw.ef_search` tuning on Neon | pgvector docs | Search with type filter | |
 | V21 | Transcription time of a 60 s reel on the demo host | — | Measure | |
 | V22 | UMAP time for 5,000 items on the demo host | — | Measure with synthetic vectors | |
-| V23 | The pinned Bazel 9.3.3 and module versions in `MODULE.bazel` resolve together | BCR, rulesets docs | `bazel mod graph` on macOS or Linux (no Bazel on the Windows setup machine) | |
+| V23 | The pinned Bazel 9.3.3 and module versions in `MODULE.bazel` resolve together | BCR, rulesets docs | `bazel mod graph` on macOS or Linux (no Bazel on the Windows setup machine) | Not done. 2026-12-03: Bazelisk (`@bazel/bazelisk` 1.28.1, installed with bun) downloaded Bazel 9.3.3, but Windows Application Control blocked running the downloaded `bazel.exe` on the setup PC. The policy was not bypassed. Needs an exception from the PC owner, or run on macOS/Linux. |
 
 ## 3. Resolved
 

@@ -4,7 +4,17 @@
 # Local disk cache. No remote cache for the hackathon (open item in doc 11 section 7).
 build --disk_cache=~/.cache/bazel-disk
 
-# Show test output only when a test fails.
+# Bzlmod is the default in Bazel 9; platform-specific blocks such as build:windows apply automatically.
+common --enable_platform_specific_config
+build --incompatible_strict_action_env
+build --verbose_failures
 test --test_output=errors
+
+# Windows needs runfiles enabled (same setting as the TMM repo; not yet tested here).
+build:windows --enable_runfiles
+
+# CI must use the committed MODULE.bazel.lock without changing it.
+common:ci --lockfile_mode=error
+build:release --compilation_mode=opt
 
 try-import %workspace%/user.bazelrc
