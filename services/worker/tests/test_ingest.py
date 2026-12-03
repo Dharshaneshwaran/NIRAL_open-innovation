@@ -1,5 +1,6 @@
 import pytest
 
+from hypermind_worker.jobs import note_title
 from hypermind_worker.extract import classify_html, split_paragraphs, split_sections
 from hypermind_worker.links import FetchError, assert_public_host, classify_url, normalize_url, url_hash
 
@@ -81,3 +82,10 @@ def test_classify_html():
     assert classify_html('<meta property="og:type" content="video.other">', "") == "video"
     assert classify_html("<html></html>", "word " * 300) == "article"
     assert classify_html("<html></html>", "short page") == "page"
+
+
+def test_note_title():
+    assert note_title("\n  Team rule: dark pages\nmore") == "Team rule: dark pages"
+    long = note_title("word " * 40)
+    assert long.endswith("…") and len(long) <= 81
+    assert note_title("   ") is None

@@ -58,7 +58,7 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     """Returns the extraction and the normalised final URL (None for text-only items)."""
     if item["source_kind"] == "text":
         text = item["shared_text"] or ""
-        return Extracted("page", None, None, None, [], "full" if text else "failed"), None
+        return Extracted("page", note_title(text), None, None, [], "full" if text else "failed"), None
     if item["source_kind"] != "url":
         raise UnsupportedType("Uploaded files are not processed yet")
     norm = item["url_normalized"] or normalize_url(item["url"])
@@ -71,6 +71,15 @@ def extract_item(item: dict) -> tuple[Extracted, str | None]:
     html = res.body.decode("utf-8", errors="replace")
     final_norm = normalize_url(res.final_url)
     return extract_web(html, final_norm, item_type), final_norm
+
+
+def note_title(text: str, limit: int = 80) -> str | None:
+    """Title for a text note: its first non-empty line, cut at a word boundary."""
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if len(line) <= limit:
+        return line or None
+    cut = line[:limit].rsplit(" ", 1)[0]
+    return (cut or line[:limit]) + "…"
 
 
 def build_parts(item: dict, ex: Extracted, domain: str | None) -> list[Part]:
