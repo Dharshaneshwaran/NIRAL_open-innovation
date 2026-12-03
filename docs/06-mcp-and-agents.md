@@ -80,7 +80,7 @@ knowledge, so it can say so instead of silently guessing.
 
 | Input | `query` (string), `types` (optional, default `["ui_reference","reel","social_post"]`), `limit` (default 8) |
 |-------|------|
-| Search | Hybrid text search + CLIP image search, merged with RRF |
+| Search | Hybrid text search (dense + BM25 in Qdrant) + SigLIP 2 image search, merged with RRF |
 | Output | Items with summary, design card if present, OCR text excerpt, image URLs (signed, short expiry), timestamps for reels |
 
 ### 3.5 `search`

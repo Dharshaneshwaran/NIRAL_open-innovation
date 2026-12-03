@@ -27,7 +27,7 @@ The full problem statement is in `problem-statement/problem-statement.tex`.
 |------|--------------|-------|
 | Save | Share a link, image, screenshot, PDF or `.md` skill file | iOS Share Extension, Android share intent, web app |
 | Understand | Detect the type, extract real content (transcript, text, images, doc sections) | Python worker |
-| Store | Save content + embeddings in a shared team space | Neon (Postgres + pgvector) |
+| Store | Save content in a shared team space; vectors in a vector database | Neon Postgres (app data, text) + Qdrant (vectors) |
 | Browse | Normal library: feed, item page, search, collections | iOS, Android, web |
 | Visualize | 2D map of the whole team memory, grouped into named clusters | Web (full), mobile (simple, if time) |
 | Ground AI tools | OpenCode / Kiro call HyperMind over MCP before writing code | Rust API (MCP endpoint) |

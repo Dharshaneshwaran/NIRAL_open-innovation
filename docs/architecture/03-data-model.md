@@ -1,20 +1,23 @@
-# 03 — Data Model (Neon Postgres + pgvector)
+# 03 — Data Model (Neon Postgres + Qdrant)
 
-This is the target schema. Migrations live in `db/migrations/` and are applied in order.
-All tables carry `team_id`; every query from the API MUST filter by the caller's team.
+Neon Postgres is the system of record for all app data and all extracted text. Qdrant holds
+every vector (ADR 0007); it can be rebuilt from Postgres at any time. Migrations live in
+`db/migrations/` and are applied in order. All tables and all Qdrant points carry
+`team_id`; every query from the API, SQL or Qdrant, MUST filter by the caller's team.
 
 ## 1. Entity overview
 
 ```
 teams ──< members           (user ids come from Neon Auth)
 teams ──< invites
-teams ──< items ──< chunks  (text pieces with 384-d vectors + full-text index)
-              └──< images   (originals, frames, thumbnails with 512-d CLIP vectors)
+teams ──< items ──< chunks  (text pieces; vectors + BM25 index live in Qdrant `chunks`)
+              └──< images   (originals, frames, thumbnails; vectors in Qdrant `images`)
 teams ──< uploads           (files waiting to become items)
 teams ──< collections >──< items
 teams ──< clusters          (map groups)    items.cluster_id → clusters
 teams ──< events            (worker → API → SSE)
 teams ──< api_tokens        (MCP access)
+vector_indexes              (which Qdrant collection uses which embedding model)
 ```
 
 ## 2. Enumerations
@@ -33,7 +36,6 @@ teams ──< api_tokens        (MCP access)
 ## 3. Schema (DDL)
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid()
 
 CREATE TYPE item_type AS ENUM ('reel','video','social_post','article','docs','skill',
@@ -121,7 +123,7 @@ CREATE TABLE items (
   card               jsonb,                      -- type-specific structured card (see 05)
   thumbnail_key      text,                       -- object storage key
   duration_ms        int,                        -- reels/videos
-  embedding          vector(384),                -- item-level text vector (map + item search)
+  indexed_at         timestamptz,                -- when this item's points were written to Qdrant
   map_x              real,
   map_y              real,
   cluster_id         uuid REFERENCES clusters(id) ON DELETE SET NULL,
@@ -145,15 +147,10 @@ CREATE TABLE chunks (
   heading     text,                          -- doc/skill section heading path
   content     text NOT NULL,
   start_ms    int,                           -- transcript timestamps
-  end_ms      int,
-  embedding   vector(384) NOT NULL,
-  tsv         tsvector GENERATED ALWAYS AS
-                (to_tsvector('simple', coalesce(heading,'') || ' ' || content)) STORED
+  end_ms      int
 );
 CREATE INDEX chunks_item_idx ON chunks(item_id, ord);
 CREATE INDEX chunks_team_idx ON chunks(team_id);
-CREATE INDEX chunks_embedding_idx ON chunks USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX chunks_tsv_idx ON chunks USING gin(tsv);
 
 CREATE TABLE images (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -165,11 +162,9 @@ CREATE TABLE images (
   width        int,
   height       int,
   ocr_text     text,
-  description  text,                         -- LLM vision description, if configured
-  embedding    vector(512)                   -- CLIP image vector (NULL for thumbnails)
+  description  text                          -- LLM vision description, if configured
 );
 CREATE INDEX images_item_idx ON images(item_id);
-CREATE INDEX images_embedding_idx ON images USING hnsw (embedding vector_cosine_ops);
 
 CREATE TABLE collections (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -217,64 +212,104 @@ CREATE TABLE api_tokens (
   last_used_at  timestamptz,
   revoked_at    timestamptz
 );
+
+-- Which Qdrant collection was built with which embedding model (ADR 0008). Written by the
+-- worker when it creates a collection; the API compares it with /internal/embed's models.
+CREATE TABLE vector_indexes (
+  collection   text PRIMARY KEY,             -- e.g. 'chunks_v1'
+  vector_name  text NOT NULL,                -- named vector inside the collection, e.g. 'text'
+  model        text NOT NULL,                -- e.g. 'ibm-granite/granite-embedding-small-english-r2'
+  dim          int  NOT NULL CHECK (dim > 0),
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
 ```
 
-## 4. Vectors
+## 4. Vectors (Qdrant)
 
-| Column | Dimensions | Model | Used for |
-|--------|-----------|-------|----------|
-| `chunks.embedding` | 384 | `BAAI/bge-small-en-v1.5` via fastembed [VERIFY] | Text search, MCP retrieval |
-| `items.embedding` | 384 | Same model, embedding of the item's *map document* (title + summary + note + first ~1,000 characters of extracted text, or OCR/description for images) | Map layout, "similar items" |
-| `images.embedding` | 512 | CLIP ViT-B/32 image encoder via fastembed [VERIFY] | Text→image and image→image search |
+All vectors live in Qdrant (ADR 0007). Models are defined in ADR 0008. Every collection
+uses cosine distance. The worker L2-normalises all vectors before writing or querying.
+
+### 4.1 Collections
+
+Collection names carry a version suffix. A model change creates `*_v2` and re-indexes from
+Postgres; the old collection is dropped afterwards.
+
+| Collection | Point id | Named vector | Dims | Model | One point per |
+|------------|----------|--------------|------|-------|---------------|
+| `chunks_v1` | `chunks.id` (u64) | `text` | 384 | `ibm-granite/granite-embedding-small-english-r2` | Text chunk |
+| `images_v1` | `images.id` (UUID) | `image` | 768 | `google/siglip2-base-patch16-224` (image tower) | Original image or video frame (not thumbnails) |
+| `items_v1` | `items.id` (UUID) | `text` | 384 | Same text model, embedding of the item's *map document* (10 section 1) | Ready item |
+
+Qdrant allows point ids that are unsigned 64-bit integers or UUIDs, so each point id is
+the Postgres primary key of its row. A point can always be traced back to Postgres, and
+re-upserting the same row overwrites the old point.
+
+### 4.2 Payload (stored on every point)
+
+| Field | Type | Payload index | Collections | Purpose |
+|-------|------|---------------|-------------|---------|
+| `team_id` | UUID string | `keyword`, `is_tenant: true` | all | Team isolation (required filter on every query) |
+| `item_id` | UUID string | `keyword` | all | Group results per item; delete all points of an item |
+| `item_type` | string (`item_type` enum value) | `keyword` | all | `types` filter |
+| `saved_by` | string (user id) | `keyword` | all | `saved_by` filter |
+| `created_ts` | integer, item `created_at` in Unix seconds | `integer` (range) | all | `since` filter |
+| `kind` | string (`chunk_kind` / `image_role`) | `keyword` | chunks, images | `find_skill` uses `skill_section`, `find_docs` uses `doc_section` |
+| `text` | string, `heading + "\n" + content` | `text` (tokenizer `word`, lowercase, **`scoring: bm25`**) | chunks | BM25 keyword search (Qdrant ≥ 1.20) |
+| `start_ms` | integer or absent | none | chunks | Returned to show video timestamps |
+| `frame_ms` | integer or absent | none | images | Returned to show the frame time |
 
 Rules:
-- Vectors are L2-normalised before storage; cosine distance (`<=>`) is used everywhere.
-- Changing an embedding model requires re-embedding all rows. The model name is stored in
-  `map_runs.params` and in an app setting table if added later.
-- The CLIP text encoder (512-d) is used only at query time to search `images.embedding`.
+- The worker creates each collection and **all payload indexes above before writing any
+  point** (Qdrant: filter-aware HNSW edges are built only for indexes that exist; Qdrant
+  Cloud strict mode rejects filters on unindexed fields). Creation is idempotent and
+  records the collection in `vector_indexes`.
+- Only items with status `ready` have points. The worker writes Postgres rows first, then
+  Qdrant points, then sets `items.indexed_at` and `status = 'ready'`.
+- Reprocessing an item deletes its points first (filter `item_id`), then writes new ones.
+- Deleting an item: Postgres cascades; the worker's cleanup step (on the `item.deleted`
+  event) deletes the item's points in all three collections by `item_id` + `team_id`, and
+  the object storage files.
+- Stemming and stop words on the `text` index are not enabled yet [OPEN: test on real
+  queries]. Qdrant applies the same settings to indexed text and to queries.
 
-## 5. Hybrid search query (reference implementation)
+## 5. Search query (reference implementation)
 
-Inputs: `$1` team id, `$2` query text vector (384), `$3` query text, `$4` type filter
-(`item_type[]` or NULL), `$5` limit.
+Inputs: team id, query text, optional `types`, `saved_by`, `since`, limit.
 
-```sql
-WITH vec AS (
-  SELECT c.item_id, c.id AS chunk_id,
-         row_number() OVER (ORDER BY c.embedding <=> $2) AS rnk
-  FROM chunks c JOIN items i ON i.id = c.item_id
-  WHERE c.team_id = $1 AND i.status = 'ready'
-    AND ($4::item_type[] IS NULL OR i.type = ANY($4))
-  ORDER BY c.embedding <=> $2
-  LIMIT 50
-),
-kw AS (
-  SELECT c.item_id, c.id AS chunk_id,
-         row_number() OVER (ORDER BY ts_rank_cd(c.tsv, q) DESC) AS rnk
-  FROM chunks c JOIN items i ON i.id = c.item_id,
-       websearch_to_tsquery('simple', $3) q
-  WHERE c.team_id = $1 AND i.status = 'ready' AND c.tsv @@ q
-    AND ($4::item_type[] IS NULL OR i.type = ANY($4))
-  ORDER BY ts_rank_cd(c.tsv, q) DESC
-  LIMIT 50
-),
-fused AS (
-  SELECT chunk_id, item_id, sum(1.0 / (60 + rnk)) AS score    -- Reciprocal Rank Fusion, k = 60
-  FROM (SELECT * FROM vec UNION ALL SELECT * FROM kw) u
-  GROUP BY chunk_id, item_id
-)
-SELECT DISTINCT ON (f.item_id) f.item_id, f.chunk_id, f.score
-FROM fused f
-ORDER BY f.item_id, f.score DESC
-LIMIT $5;   -- the API re-sorts the result by score
-```
+1. The Rust API calls the worker `POST /internal/embed` with the query and gets a 384-d
+   text vector (granite) and, for `mode` `all` or `image`, a 768-d SigLIP 2 text vector.
+2. The API builds one filter used for every Qdrant call:
+   `must: [team_id = <team>, item_type in types?, saved_by = ?, created_ts >= since?]`.
+3. **Text search** (`mode` `all` or `text`): one Query API call on `chunks_v1`:
 
-Image search runs separately against `images.embedding` with the CLIP text vector, and the
-API merges the two lists with the same RRF formula when `mode=all`.
+   ```json
+   {
+     "prefetch": [
+       { "query": [/* 384 floats */], "using": "text", "filter": { "...": "team filter" }, "limit": 50 },
+       { "query": { "text": "<query text>" }, "using": "text", "filter": { "...": "team filter" }, "limit": 50 }
+     ],
+     "query": { "fusion": "rrf" },
+     "filter": { "...": "team filter" },
+     "limit": 100,
+     "with_payload": ["item_id", "kind", "start_ms"]
+   }
+   ```
 
-Note: with HNSW and a `WHERE` filter, pgvector may return fewer rows than `LIMIT` when the
-filter is selective. At hackathon scale this is acceptable; if results look thin, raise
-`hnsw.ef_search` for the session [VERIFY behaviour on Neon's pgvector version].
+   The first prefetch is dense vector search; the second is BM25 on the `text` payload
+   index. The exact JSON shape of a BM25 text prefetch MUST be copied from Qdrant's
+   "Full-Text Search" and "Hybrid Search" docs for the cluster version [VERIFY V25].
+4. **Image search** (`mode` `all` or `image`): nearest neighbours on `images_v1` with the
+   SigLIP 2 text vector, same filter, limit 50.
+5. The API keeps the best-scoring point per `item_id`, merges the text and image lists
+   with RRF (`k = 60`) when `mode=all`, and takes the top `limit` items.
+6. The API loads those items and the matching chunk text from Postgres with
+   `WHERE team_id = $team AND id = ANY($ids)`, and returns them in score order.
+
+Qdrant's RRF uses the same formula `sum(1 / (k + rank))`; `k` is configurable as of
+v1.16 and per-prefetch weights as of v1.17 [OPEN: tune only if results look unbalanced].
+
+"Similar items" (`GET /v1/items/{id}/similar`) is a nearest-neighbour query on
+`items_v1` using the item's own vector, with the team filter, excluding the item itself.
 
 ## 6. Job queue claim (worker)
 
@@ -296,6 +331,6 @@ Items with `attempts >= 3` are set to `failed` instead of being retried.
 ## 7. Data retention and deletion
 
 - Deleting an item cascades to chunks, images and collection links. The worker deletes the
-  related object storage files in a cleanup step (listed in `events` with kind
-  `item.deleted`).
+  item's Qdrant points and the related object storage files in a cleanup step (listed in
+  `events` with kind `item.deleted`).
 - No automatic expiry during the hackathon.

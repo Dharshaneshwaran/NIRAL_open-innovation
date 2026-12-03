@@ -37,8 +37,8 @@
 \begin{abstract}
 This document summarises the architecture of HyperMind, a shared team memory. Native iOS
 and Android apps and a web app capture links, screenshots, PDFs and skill files. A Python
-worker extracts their content and computes embeddings stored in Neon Postgres with
-pgvector. A Rust API serves the apps, live updates and an MCP server that lets AI coding
+worker extracts their content into Neon Postgres and computes embeddings stored in the
+Qdrant vector database. A Rust API serves the apps, live updates and an MCP server that lets AI coding
 tools (OpenCode, Kiro) retrieve the team's knowledge before writing code. Detailed
 specifications are in the Markdown files of this folder (01--04, 10--12) and in
 \texttt{../docs/}. Items marked \verify{} come from public documentation or search and are
@@ -70,7 +70,7 @@ not yet tested; items marked \open{} are undecided. Both are tracked in
   {\textbf{Rust API} (Axum)\\\texttt{/v1} REST $\cdot$ \texttt{/v1/events} SSE $\cdot$ \texttt{/mcp} (rmcp)\\auth (Neon Auth JWT, MCP tokens) $\cdot$ team checks $\cdot$ search};
 
 \node[box, below=1.6cm of api, xshift=-3.6cm, minimum width=4.4cm] (neon)
-  {\textbf{Neon}\\Postgres + pgvector\\Neon Auth $\cdot$ object storage};
+  {\textbf{Neon}\\Postgres: app data + text\\Neon Auth $\cdot$ object storage};
 \node[box, below=1.6cm of api, xshift=3.4cm, minimum width=5.0cm] (wrk)
   {\textbf{Python worker}\\classify $\to$ extract $\to$ embed $\to$ store\\map job (UMAP + HDBSCAN)\\internal \texttt{/internal/embed}};
 
@@ -84,9 +84,14 @@ not yet tested; items marked \open{} are undecided. Both are tracked in
 \draw[arr] ($(api.south)+(-3.6,0)$) -- node[lbl,left] {SQL} (neon.north);
 \draw[arr] ($(api.south)+(3.4,0)$) -- node[lbl,right] {embed queries} (wrk.north);
 \draw[arr] (wrk.west) -- node[lbl,above] {SQL, files} (neon.east);
+\node[box, below=1.3cm of wrk, minimum width=5.0cm] (qd)
+  {\textbf{Qdrant} (vector database)\\chunks, images, items\\dense + BM25, RRF};
+\draw[arr] (wrk.south) -- node[lbl,right] {write points} (qd.north);
+\draw[arr] (neon.south) |- node[lbl,pos=0.75,below] {API: search (read-only key)} (qd.west);
 \end{tikzpicture}
 \caption{Components and their connections. Clients only talk to the Rust API; only the
-API and the worker hold database credentials.}
+API and the worker hold database credentials. The API reads Qdrant with a read-only key
+(arrow drawn from the Neon side for layout only).}
 \end{figure}
 
 \subsection*{Responsibilities}
@@ -99,7 +104,8 @@ iOS / Android apps & Sign in, share-sheet capture, library, item page, search, c
 Web app & Same as apps plus paste/upload, full map visualiser, MCP token management & Same \\
 Rust API & Authentication, team isolation, item creation, library, search, map data, SSE, MCP & Download, transcribe or embed content \\
 Python worker & Job loop, classification, extraction, chunking, embeddings, map layout, query embeddings & Serve public traffic \\
-Neon & Relational data, vectors, full-text index, user accounts, files & Business logic \\
+Neon & Relational data, all extracted text, user accounts, files & Vectors, business logic \\
+Qdrant & Vectors with team payload, BM25 index, hybrid search & Only copy of any data (rebuilt from Neon) \\
 \bottomrule
 \end{tabularx}
 
@@ -121,9 +127,10 @@ API relays it to all team members over SSE.
 
 \subsection{Searching}
 The API asks the worker to embed the query (so the same models are always used), then
-runs one SQL query that combines vector similarity and full-text rank with Reciprocal
-Rank Fusion, filtered by team and optional type, member and date. Image search uses the
-CLIP text vector against image embeddings and is merged with the same formula.
+runs one Qdrant query that combines dense vector search and BM25 keyword search with
+Reciprocal Rank Fusion, filtered by team and optional type, member and date. Image search
+uses the SigLIP 2 text vector against image vectors and is merged with the same formula.
+The matched items are then loaded from Neon by id, again filtered by team.
 
 \subsection{Grounding an AI coding tool}
 A rule file tells OpenCode or Kiro to call the MCP tool \texttt{ground(task)} before
@@ -145,10 +152,11 @@ coordinates. New items are placed near their nearest neighbours until the next f
 iOS & Swift, SwiftUI, Share Extension, App Group, Keychain sharing \\
 Android & Kotlin, Jetpack Compose, \texttt{ACTION\_SEND} share target, WorkManager \\
 Web & React, Vite, TypeScript, Tailwind, TanStack Query, deck.gl \\
-API & Rust, Axum, sqlx, pgvector crate, jsonwebtoken, \texttt{rmcp} (official MCP SDK, Tier 3 \verify) \\
-Worker & Python, uv, httpx, trafilatura, yt-dlp, ffmpeg, faster-whisper, OCR \open, pypdf, fastembed, umap-learn, HDBSCAN \\
-Embeddings & Text: \texttt{BAAI/bge-small-en-v1.5}, 384 dimensions \verify; images: CLIP ViT-B/32, 512 dimensions \verify \\
-Database & Neon Postgres + pgvector (HNSW indexes), Neon Auth, Neon object storage \verify \\
+API & Rust, Axum, sqlx, \texttt{qdrant-client}, jsonwebtoken, \texttt{rmcp} (official MCP SDK, Tier 3 \verify) \\
+Worker & Python, uv, httpx, trafilatura, yt-dlp, ffmpeg, faster-whisper, OCR \open, pypdf, fastembed, \texttt{qdrant-client}, umap-learn, HDBSCAN \\
+Embeddings & Text: \texttt{ibm-granite/granite-embedding-small-english-r2}, 384 dimensions; images: \texttt{google/siglip2-base-patch16-224}, 768 dimensions; keyword: Qdrant BM25 (ADR 0008) \\
+Database & Neon Postgres, Neon Auth, Neon object storage \verify \\
+Vector database & Qdrant (Cloud free tier for the hackathon), collections \texttt{chunks}, \texttt{images}, \texttt{items} (ADR 0007) \\
 Live updates & Server-Sent Events from the API, backed by an \texttt{events} table \\
 Build & Bazel with Bzlmod; macOS (iOS) and Linux / WSL2 (everything else) \\
 AI tools & OpenCode and Kiro via remote MCP \\
@@ -163,14 +171,15 @@ LLM features & Summaries, cards, image descriptions, cluster names --- provider 
 \textbf{Table} & \textbf{Purpose} \\
 \midrule
 \texttt{teams}, \texttt{members}, \texttt{invites} & Teams and membership (user ids from Neon Auth) \\
-\texttt{items} & One row per saved thing: source, type, status, extraction status, metadata, summary, card, item vector (384), map coordinates, cluster \\
-\texttt{chunks} & Searchable text pieces with kind, heading, timestamps, vector (384) and generated full-text column \\
-\texttt{images} & Originals, video frames and thumbnails with OCR text, optional description and CLIP vector (512) \\
+\texttt{items} & One row per saved thing: source, type, status, extraction status, metadata, summary, card, map coordinates, cluster \\
+\texttt{chunks} & Searchable text pieces with kind, heading and timestamps (vectors and BM25 index in Qdrant) \\
+\texttt{images} & Originals, video frames and thumbnails with OCR text and optional description (vectors in Qdrant) \\
 \texttt{uploads} & Files waiting to become items \\
 \texttt{collections}, \texttt{collection\_items} & Team-curated groups \\
 \texttt{clusters}, \texttt{map\_runs} & Map groups and the parameters of each run \\
 \texttt{events} & Worker-to-API notifications, replayable by clients \\
 \texttt{api\_tokens} & Hashed personal tokens for MCP access \\
+\texttt{vector\_indexes} & Which Qdrant collection uses which embedding model \\
 \bottomrule
 \end{tabularx}
 
@@ -194,10 +203,10 @@ Classification runs cheapest first and stops at the first confident answer:
 Article & Main text with trafilatura; metadata from OpenGraph/JSON-LD \\
 Docs & Text split by headings with code blocks kept; ``saved on'' date shown to agents \\
 Skill & Full markdown, split by headings; whole file returned by \texttt{find\_skill} \\
-Reel & yt-dlp (Instagram needs logged-in cookies \verify), caption, Whisper transcript with timestamps, frames, OCR, CLIP \\
+Reel & yt-dlp (Instagram needs logged-in cookies \verify), caption, Whisper transcript with timestamps, frames, OCR, image vectors \\
 Video & Subtitles first, Whisper as fallback \\
 Social post & Text shared by the phone, OpenGraph, Threads oEmbed \verify, screenshots; usually \texttt{partial} because platforms restrict access \\
-UI reference & Thumbnail, OCR, CLIP, optional AI description \\
+UI reference & Thumbnail, OCR, image vector, optional AI description \\
 Repo, PDF, page & GitHub README; PDF text per page with OCR fallback; generic main text \\
 \bottomrule
 \end{tabularx}
@@ -264,7 +273,7 @@ Display & deck.gl scatter + labels on the web; simplified canvas on mobile if ti
 \end{tabularx}
 
 Open issue: screenshots without any text have an almost empty map document; they are
-shown in a separate ``visual only'' group laid out by CLIP vectors unless testing shows a
+shown in a separate ``visual only'' group laid out by image vectors unless testing shows a
 better option.
 
 \section{Security}
@@ -310,11 +319,13 @@ hackathon.
 \textbf{ADR} & \textbf{Decision} \\
 \midrule
 0001 & Native iOS and Android apps plus a web app \\
-0002 & Neon (Postgres + pgvector) as the only database \\
+0002 & Neon (Postgres) for app data, auth and files (amended by 0007) \\
 0003 & Rust API and Python worker; only Python computes embeddings \\
 0004 & Bazel with Bzlmod; native lock files remain the source of truth \\
 0005 & Postgres table as the job queue; events table for live updates \\
 0006 & MCP server inside the Rust API with a primary \texttt{ground} tool \\
+0007 & Qdrant as the vector database; Neon keeps app data and all text \\
+0008 & Embedding models: granite-embedding-small-english-r2, SigLIP 2, BM25 in Qdrant \\
 \bottomrule
 \end{tabularx}
 

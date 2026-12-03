@@ -1,9 +1,9 @@
 -- 0001_init.sql
 -- Source: docs/architecture/03-data-model.md section 3 (copied verbatim).
+-- Vectors are not stored here; they live in Qdrant (ADR 0007).
 -- Do not edit after it is applied to a shared Neon branch; add 0002_*.sql instead.
 -- Every query on these tables MUST filter by team_id (docs/architecture/12-security.md).
 
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;   -- gen_random_uuid()
 
 CREATE TYPE item_type AS ENUM ('reel','video','social_post','article','docs','skill',
@@ -32,7 +32,7 @@ CREATE TABLE members (
 CREATE INDEX members_user_idx ON members(user_id);
 
 CREATE TABLE invites (
-  code        text PRIMARY KEY,            -- random, URL-safe, â‰¥ 16 chars
+  code        text PRIMARY KEY,            -- random, URL-safe, ≥ 16 chars
   team_id     uuid NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
   created_by  text NOT NULL,
   expires_at  timestamptz NOT NULL,
@@ -91,7 +91,7 @@ CREATE TABLE items (
   card               jsonb,                      -- type-specific structured card (see 05)
   thumbnail_key      text,                       -- object storage key
   duration_ms        int,                        -- reels/videos
-  embedding          vector(384),                -- item-level text vector (map + item search)
+  indexed_at         timestamptz,                -- when this item's points were written to Qdrant
   map_x              real,
   map_y              real,
   cluster_id         uuid REFERENCES clusters(id) ON DELETE SET NULL,
@@ -115,15 +115,10 @@ CREATE TABLE chunks (
   heading     text,                          -- doc/skill section heading path
   content     text NOT NULL,
   start_ms    int,                           -- transcript timestamps
-  end_ms      int,
-  embedding   vector(384) NOT NULL,
-  tsv         tsvector GENERATED ALWAYS AS
-                (to_tsvector('simple', coalesce(heading,'') || ' ' || content)) STORED
+  end_ms      int
 );
 CREATE INDEX chunks_item_idx ON chunks(item_id, ord);
 CREATE INDEX chunks_team_idx ON chunks(team_id);
-CREATE INDEX chunks_embedding_idx ON chunks USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX chunks_tsv_idx ON chunks USING gin(tsv);
 
 CREATE TABLE images (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -135,11 +130,9 @@ CREATE TABLE images (
   width        int,
   height       int,
   ocr_text     text,
-  description  text,                         -- LLM vision description, if configured
-  embedding    vector(512)                   -- CLIP image vector (NULL for thumbnails)
+  description  text                          -- LLM vision description, if configured
 );
 CREATE INDEX images_item_idx ON images(item_id);
-CREATE INDEX images_embedding_idx ON images USING hnsw (embedding vector_cosine_ops);
 
 CREATE TABLE collections (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -186,4 +179,14 @@ CREATE TABLE api_tokens (
   created_at    timestamptz NOT NULL DEFAULT now(),
   last_used_at  timestamptz,
   revoked_at    timestamptz
+);
+
+-- Which Qdrant collection was built with which embedding model (ADR 0008). Written by the
+-- worker when it creates a collection; the API compares it with /internal/embed's models.
+CREATE TABLE vector_indexes (
+  collection   text PRIMARY KEY,             -- e.g. 'chunks_v1'
+  vector_name  text NOT NULL,                -- named vector inside the collection, e.g. 'text'
+  model        text NOT NULL,                -- e.g. 'ibm-granite/granite-embedding-small-english-r2'
+  dim          int  NOT NULL CHECK (dim > 0),
+  created_at   timestamptz NOT NULL DEFAULT now()
 );

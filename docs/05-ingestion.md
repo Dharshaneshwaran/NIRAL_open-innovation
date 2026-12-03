@@ -11,11 +11,18 @@ queued ──claim──► processing ──success──► ready   (extractio
 Each stage writes progress to logs; only the final state and a user-safe `error` go to the
 database. Each finished job writes an `events` row (`item.updated`).
 
+Neon and Qdrant are written in this order: Postgres rows (chunks, images, item fields),
+then Qdrant points, then `items.indexed_at` and `status = 'ready'`. If the Qdrant write
+fails, the job fails like any other error and is retried; a retry first deletes the item's
+existing points (filter `item_id`), so points are never duplicated. Only `ready` items
+have points (03 section 4).
+
 Pipeline per item:
 
 ```
 normalise → classify → extract (type-specific) → build map document
-→ chunk → embed chunks / images → (optional) LLM card + summary → store → event
+→ chunk → (optional) LLM card + summary → store rows in Neon → embed chunks / images / item
+→ write points to Qdrant (03 section 4) → set indexed_at, status ready → event
 ```
 
 ## 2. URL normalisation
@@ -118,7 +125,7 @@ kind, heading?, content, start_ms?, end_ms?), `images[]`, `duration_ms?`,
 3. `ffmpeg` → 16 kHz mono WAV → `faster-whisper` → `transcript` chunks of ~30 s with
    `start_ms`/`end_ms`. Language auto-detected.
 4. `ffmpeg` → frames at 1 s, 25 %, 50 %, 75 % of duration (max 5) → stored as `frame`
-   images → OCR → `ocr` chunks (deduplicated) → CLIP embeddings.
+   images → OCR → `ocr` chunks (deduplicated) → SigLIP 2 image vectors.
 5. First frame or platform thumbnail → `thumbnail`.
 6. `extraction_status`:
    - `full`: transcript or OCR text obtained, and caption obtained.
@@ -150,16 +157,16 @@ Therefore:
 4. Instagram post: try `yt-dlp` with cookies (handles carousels and videos); if a video is
    found, switch type to `reel` and run 4.4.
 5. Encourage screenshots: the app's save screen offers "Add screenshot" — screenshots go
-   through the `ui_reference` image path (OCR + CLIP) and are attached to the same item.
+   through the `ui_reference` image path (OCR + image vector) and are attached to the same item.
 6. `extraction_status` is usually `partial`. This is expected and shown honestly in the UI.
 
 ### 4.7 `ui_reference` (images, screenshots)
 - Store original; generate a 512 px thumbnail.
 - OCR → `ocr` chunk.
-- CLIP image embedding.
+- SigLIP 2 image vector (ADR 0008).
 - If an LLM vision provider is configured: description covering layout, components,
   colours, typography, mood → `description` + a `body` chunk. Without a provider the item
-  is searchable via OCR text, the user's note and CLIP.
+  is searchable via OCR text, the user's note and its image vector.
 
 ### 4.8 `repo`
 - GitHub REST API: description, topics, stars, default branch README (rendered to text,

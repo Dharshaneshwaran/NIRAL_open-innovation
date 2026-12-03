@@ -13,8 +13,9 @@ mainly in Python: yt-dlp, faster-whisper, trafilatura, UMAP, HDBSCAN, fastembed.
   queries.
 - **Python** runs the ingestion worker, the map job, and an internal `/internal/embed`
   endpoint.
-- The two communicate only through the database (job queue on `items.status`, `events`
-  table) and the internal embed endpoint.
+- The two communicate only through Neon (job queue on `items.status`, `events` table), the
+  internal embed endpoint, and Qdrant (the worker writes points, the API only reads them;
+  ADR 0007).
 - **Only Python computes embeddings**, including query embeddings for search, so the same
   model and preprocessing are always used.
 

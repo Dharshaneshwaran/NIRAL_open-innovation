@@ -345,7 +345,7 @@ paths:
     get:
       tags: [items]
       operationId: getSimilarItems
-      summary: Nearest items by item-level embedding
+      summary: Nearest items by item-level vector (Qdrant items collection)
       description: "[OPEN] 04 does not define the response envelope; `items` is proposed."
       parameters:
         - $ref: "#/components/parameters/TeamHeader"
@@ -444,7 +444,7 @@ paths:
     get:
       tags: [search]
       operationId: search
-      summary: Hybrid search (vector + full-text, fused with Reciprocal Rank Fusion)
+      summary: Hybrid search in Qdrant (dense vectors + BM25, fused with Reciprocal Rank Fusion)
       parameters:
         - $ref: "#/components/parameters/TeamHeader"
         - name: q
@@ -453,7 +453,7 @@ paths:
           schema: { type: string }
         - name: mode
           in: query
-          description: "`text` = chunks only; `image` = CLIP image search only."
+          description: "`text` = chunks only (dense + BM25); `image` = image search only (SigLIP 2)."
           schema:
             type: string
             enum: [all, text, image]
@@ -486,7 +486,7 @@ paths:
     post:
       tags: [search]
       operationId: searchByImage
-      summary: Image to image search (CLIP). Optional for the hackathon.
+      summary: Image to image search (SigLIP 2 image vectors in Qdrant). Optional for the hackathon.
       parameters:
         - $ref: "#/components/parameters/TeamHeader"
       requestBody:
@@ -812,7 +812,7 @@ paths:
     get:
       tags: [health]
       operationId: readyz
-      summary: Database and worker /internal/embed are reachable
+      summary: Neon, Qdrant and worker /internal/embed are reachable
       security: []
       responses:
         "200": { description: Ready }
@@ -1040,7 +1040,13 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
 
-    Collection:\n      type: object\n      required: [id, name]\n      properties:\n        id: { type: string, format: uuid }\n        name: { type: string }\n
+    Collection:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
     ItemCard:
       type: object
       description: Type-specific structured card; fields depend on `kind` (docs/05-ingestion.md).

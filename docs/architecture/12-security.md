@@ -7,6 +7,8 @@
 | App user (iOS, Android, web) | Neon Auth session → JWT | Rust API: signature via JWKS, `iss`, `aud`, `exp` [VERIFY: JWKS URL, issuer and audience values from Neon Auth docs] |
 | AI tool (OpenCode, Kiro) | Personal token `hm_…` | Rust API: SHA-256 lookup in `api_tokens`, not revoked |
 | Rust API → worker | `X-Internal-Key` shared secret + private network | Worker |
+| Rust API → Qdrant | Qdrant database API key, **read-only**, scoped to the HyperMind collections, with an expiry | Qdrant |
+| Worker → Qdrant | Qdrant database API key with write access, same scope, with an expiry | Qdrant |
 
 **Native app sign-in [VERIFY]:** Neon Auth is built on Better Auth. The team must confirm
 how native iOS/Android apps sign in — e.g. a hosted sign-in page opened in
@@ -22,6 +24,13 @@ app shows a one-time code the phone enters).
 - Every SQL query includes `team_id = $team` (enforced in the data-access layer; reviewed
   in code review). Optional defence in depth: Postgres row-level security with
   `SET LOCAL app.team_id` per transaction [OPEN].
+- Every Qdrant query, scroll, count and delete includes the filter `team_id = <team>`.
+  The Rust API builds Qdrant requests only through one function that requires a team id
+  argument and always adds this filter; code review checks that no other path exists.
+  Qdrant results are then loaded from Postgres with `team_id = $team` again, so a missing
+  Qdrant filter cannot leak rows from another team.
+- Qdrant has no per-team keys in this design (one key per service, not per tenant). The
+  read-only API key means a bug in the API cannot change or delete vectors.
 - Delete: item owner or team owner. Invites and map refresh: team owner.
 
 ## 3. Data protection
@@ -30,6 +39,9 @@ app shows a one-time code the phone enters).
 - Object storage keys are not guessable (`team_id/item_id/uuid.ext`); clients only get
   signed URLs with short expiry [OPEN: 15 min default].
 - Tokens are shown once; only hashes are stored.
+- Qdrant payloads hold chunk text (needed for BM25) and ids, no tokens or personal data
+  beyond `saved_by` user ids. Qdrant Cloud keys are rotated before their expiry
+  (default 90 days).
 - Instagram cookies and API keys live only in the worker host's secret store / env, never
   in the repo and never sent to clients.
 

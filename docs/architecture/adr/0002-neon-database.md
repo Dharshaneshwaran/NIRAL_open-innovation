@@ -1,6 +1,7 @@
-# ADR 0002 — Neon (Postgres + pgvector) as the only database
+# ADR 0002 — Neon (Postgres) for app data
 
-- **Status:** Accepted (2026-12-03)
+- **Status:** Accepted (2026-12-03). **Amended by ADR 0007 (2026-12-03):** vectors moved to
+  Qdrant; pgvector is not used. Everything else in this ADR still holds.
 
 ## Context
 
@@ -11,7 +12,8 @@ Neon.
 
 ## Decision
 
-Use Neon Postgres with the `pgvector` extension for all data, Neon Auth for accounts, and
+Use Neon Postgres for all app data (originally with the `pgvector` extension for vectors;
+see the amendment above), Neon Auth for accounts, and
 Neon object storage for files (fallback: any S3-compatible store such as Cloudflare R2).
 
 ## Consequences
@@ -21,4 +23,5 @@ Neon object storage for files (fallback: any S3-compatible store such as Cloudfl
 - Negative compared with Supabase: no built-in realtime and no direct client access —
   the Rust API provides SSE and all access control. Neon Auth's native-app sign-in flow
   and object storage details must be verified (15-open-decisions V2–V4).
-- A dedicated vector database is unnecessary at team scale (≤ ~5,000 items).
+- ~~A dedicated vector database is unnecessary at team scale (≤ ~5,000 items).~~ Superseded:
+  the team made vector search the centre of the product and chose Qdrant (ADR 0007).

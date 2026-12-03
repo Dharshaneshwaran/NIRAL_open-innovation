@@ -145,7 +145,7 @@ speech transcripts and on-screen text from reels, clean text from articles, sect
 code blocks from documentation, and image features from screenshots. Each item is marked
 as fully, partially or not extracted.
 \item \textbf{Store, search and visualise.} Content and embeddings are stored in a vector
-database (Neon Postgres with pgvector). Members browse a normal library, search by meaning
+database (Qdrant, with app data and text in Neon Postgres). Members browse a normal library, search by meaning
 and keywords, and explore a map of the team's memory grouped into named clusters.
 \item \textbf{Ground AI tools.} An MCP server lets OpenCode and Kiro call a single
 \texttt{ground} tool before writing code. It returns the matching skill file, the saved

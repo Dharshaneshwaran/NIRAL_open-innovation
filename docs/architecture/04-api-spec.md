@@ -95,7 +95,7 @@ flow for native apps; see 12-security.md].
 | PATCH | `/v1/items/{id}` | `{note?, tags?}` → `200 {item}` |
 | DELETE | `/v1/items/{id}` | `204` — owner of item or team owner only |
 | POST | `/v1/items/{id}/retry` | Re-queue a `failed` item → `202 {item}` |
-| GET | `/v1/items/{id}/similar` | `?limit=10` → items nearest by `items.embedding` |
+| GET | `/v1/items/{id}/similar` | `?limit=10` → items nearest to this item in the Qdrant `items` collection (03 section 5) |
 
 `POST /v1/items` body — exactly one of `url`, `upload_id`, `text` is required:
 
@@ -137,7 +137,7 @@ supports pre-signed URLs; else proxy uploads through the API with a size limit].
 | Param | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `q` | string | required | Query text |
-| `mode` | `all` \| `text` \| `image` | `all` | `text` = chunks only; `image` = CLIP image search only |
+| `mode` | `all` \| `text` \| `image` | `all` | `text` = chunks only (dense + BM25); `image` = image search only (SigLIP 2) |
 | `types` | comma list of item types | all | Filter |
 | `saved_by` | user id | — | Filter |
 | `since` | timestamp | — | Filter |
@@ -164,7 +164,7 @@ Response:
 ```
 
 `POST /v1/search/image` — multipart image upload → same response shape (image→image
-search, CLIP). Optional for the hackathon.
+search, SigLIP 2 image vectors). Optional for the hackathon.
 
 ### 3.5 Collections
 
@@ -228,7 +228,7 @@ team, so `X-Team-Id` is not used here.
 | Path | Response |
 |------|----------|
 | `GET /healthz` | `200 ok` (process up) |
-| `GET /readyz` | `200` if DB and worker `/internal/embed` reachable, else `503` |
+| `GET /readyz` | `200` if Neon, Qdrant and worker `/internal/embed` are reachable, else `503` |
 
 ## 4. Internal worker endpoint (not public)
 
@@ -237,14 +237,15 @@ Bound to a private interface/port only reachable by the Rust API.
 `POST /internal/embed`
 
 ```json
-{ "texts": ["dark pricing cards"], "kinds": ["text", "clip_text"] }
+{ "texts": ["dark pricing cards"], "kinds": ["text", "image_text"] }
 ```
 
 ```json
-{ "text": [[0.01, "... 384 floats ..."]], "clip_text": [[0.02, "... 512 floats ..."]], "models": {"text": "BAAI/bge-small-en-v1.5", "clip_text": "<clip model id>"} }
+{ "text": [[0.01, "... 384 floats ..."]], "image_text": [[0.02, "... 768 floats ..."]], "models": {"text": "ibm-granite/granite-embedding-small-english-r2", "image_text": "google/siglip2-base-patch16-224"} }
 ```
 
-The API MUST check that `models` match what the database was built with and fail loudly
+Vectors are L2-normalised by the worker. The API MUST check that `models` match the
+`vector_indexes` rows for the collections it queries (03 section 3) and fail loudly
 otherwise. Protected by a shared secret header `X-Internal-Key` in addition to network
 isolation.
 

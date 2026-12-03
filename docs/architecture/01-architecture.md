@@ -16,15 +16,22 @@
              │  Axum: /v1/* REST · /v1/events SSE · /mcp (rmcp)            │
              │  auth (Neon Auth JWT, MCP tokens) · team checks · search    │
              └───────┬──────────────────────────────┬──────────────────────┘
-                     │ SQL (sqlx)                   │ HTTP (private)
+                     │ SQL (sqlx) + Qdrant (gRPC)   │ HTTP (private)
                      ▼                              ▼  POST /internal/embed
              ┌──────────────────┐        ┌───────────────────────────────┐
              │      NEON        │◄───────│   PYTHON WORKER               │
-             │ Postgres+pgvector│  SQL   │  (services/worker)            │
-             │ Neon Auth        │        │  job loop: classify → extract │
-             │ Object storage   │◄───────│  → embed → store              │
-             └──────────────────┘ files  │  map job: UMAP + HDBSCAN      │
-                                         │  embed server (internal only) │
+             │ Postgres: app    │  SQL   │  (services/worker)            │
+             │  data + all text │        │  job loop: classify → extract │
+             │ Neon Auth        │◄───────│  → chunk → embed → store      │
+             │ Object storage   │ files  │  map job: UMAP + HDBSCAN      │
+             └──────────────────┘        │  embed server (internal only) │
+                                         └──────────────┬────────────────┘
+                                                        │ upsert / delete points (write key)
+                                                        ▼
+                                         ┌───────────────────────────────┐
+             Rust API search ───────────►│  QDRANT  (vector database)    │
+             (read-only key, gRPC)       │  collections: chunks, images, │
+                                         │  items · dense + BM25 · RRF   │
                                          └───────────────────────────────┘
 ```
 
@@ -36,11 +43,12 @@
 | Android app | Same as iOS, share intent instead of extension | Same as iOS |
 | Web app | Login, paste/upload to save, library, search, full map visualizer, MCP token management | Same as iOS |
 | Rust API | Authenticate every request; enforce team isolation; create items; serve library, search, map; SSE events; MCP server; upload signing | Download, transcribe or embed content |
-| Python worker | Claim queued jobs; classify; extract; chunk; embed; write results; compute map layout and clusters; serve `/internal/embed` for query embeddings | Serve public traffic; check user auth |
-| Neon | Postgres + pgvector storage; Neon Auth user accounts; object storage for images/frames/files | Business logic |
+| Python worker | Claim queued jobs; classify; extract; chunk; embed; write rows to Neon and vectors to Qdrant; compute map layout and clusters; serve `/internal/embed` for query embeddings | Serve public traffic; check user auth |
+| Neon | Postgres: all app data and all extracted text (system of record); Neon Auth user accounts; object storage for images/frames/files | Store vectors; business logic |
+| Qdrant | Vector database: text, image and item vectors with team payload; dense + BM25 hybrid search (ADR 0007) | Hold the only copy of any data (it can be rebuilt from Neon); business logic |
 
 **Rule:** clients only ever talk to the Rust API. Only the Rust API and the Python worker
-hold database credentials.
+hold database credentials (Neon and Qdrant). The API's Qdrant key is read-only.
 
 ## 3. Main flows
 
@@ -54,7 +62,8 @@ User taps Share → HyperMind
   → SSE event item.created to all team members
 Python worker (polling loop)
   → claims item (FOR UPDATE SKIP LOCKED), status='processing'
-  → classify → extract → chunk → embed → store chunks/images
+  → classify → extract → chunk → embed
+  → store chunks/images rows in Neon → upsert vectors to Qdrant (chunks, images, items)
   → status='ready' (or 'failed'), extraction_status = full | partial | failed
   → INSERT INTO events → Rust API relays item.updated over SSE
 ```
@@ -73,9 +82,11 @@ App calls POST /v1/items {upload_id, note?}
 
 ```
 Client GET /v1/search?q=...&types=...
-  → Rust API calls worker POST /internal/embed {texts:[q]} → text vector (+ CLIP text vector)
-  → one SQL query: vector similarity + full-text rank, fused with Reciprocal Rank Fusion
-  → filtered by team_id and optional type/member/date
+  → Rust API calls worker POST /internal/embed {texts:[q]} → text vector (+ SigLIP 2 text vector)
+  → one Qdrant query on chunks: dense vector + BM25 prefetch, fused with Reciprocal Rank Fusion
+    (+ image query on images for mode=all|image, merged with RRF in the API)
+  → every Qdrant query filtered by team_id and optional type/member/date (03 section 5)
+  → Neon lookup of the matched items/chunks by id, again filtered by team_id
   → returns items with the matching snippet and (for video) timestamp
 ```
 
@@ -93,7 +104,7 @@ Developer asks OpenCode: "set up Next.js and build a coming-soon page"
 
 ```
 Worker map job runs when ≥ N new ready items since last run, or every M minutes [OPEN: N, M]
-  → load item-level vectors for the team → UMAP to 2D → HDBSCAN clusters
+  → load item vectors for the team from Qdrant items (scroll, team filter) → UMAP to 2D → HDBSCAN clusters
   → name clusters (keywords; LLM name if a provider is configured)
   → write items.map_x/map_y/cluster_id and clusters table → event map.updated
 ```
@@ -105,6 +116,7 @@ Worker map job runs when ≥ N new ready items since last run, or every M minute
 | `items.status` column | API → worker | Job queue (`queued` → `processing` → `ready` / `failed`) |
 | `events` table | worker → API | Worker writes an event row; API polls it (every 1 s) and relays over SSE |
 | `POST /internal/embed` | API → worker | Embed search queries with exactly the same models used at ingestion |
+| Qdrant collections | worker → API | Worker writes points (write key); API only reads (read-only key) |
 
 No message broker is used. Reason: fewer moving parts in 15 hours; Postgres row locking
 is enough at team scale. Postgres `LISTEN/NOTIFY` is not relied on because Neon's pooled
@@ -114,8 +126,8 @@ connections may not support it [VERIFY]; polling works with any connection.
 
 | Environment | Rust API | Python worker | Database |
 |-------------|----------|---------------|----------|
-| Local dev | `bazel run //services/api` on laptop | `bazel run //services/worker` on laptop | Neon dev branch |
-| Hackathon demo | [OPEN] cloud host or laptop + tunnel | Same host as API (private network) | Neon main branch |
+| Local dev | `bazel run //services/api` on laptop | `bazel run //services/worker` on laptop | Neon dev branch; Qdrant collections with a per-developer suffix on the shared cluster, or Qdrant in Docker [OPEN] |
+| Hackathon demo | [OPEN] cloud host or laptop + tunnel | Same host as API (private network) | Neon main branch; Qdrant Cloud free cluster (D22) |
 
 Options for the demo host are listed in 15-open-decisions.md. Phones on mobile data need a
 public HTTPS URL, so a laptop deployment requires a tunnel.
@@ -131,5 +143,5 @@ the shared demo data lives on `main`.
 | Save request latency (API returns 202) | < 500 ms |
 | Article ready | < 15 s |
 | 60-second reel ready (CPU transcription) | < 90 s [VERIFY on demo host] |
-| Search latency | < 800 ms including query embedding |
+| Search latency | < 800 ms including query embedding (one Qdrant query + one Neon query) [VERIFY V27] |
 | Map refresh | < 30 s for 5,000 items |

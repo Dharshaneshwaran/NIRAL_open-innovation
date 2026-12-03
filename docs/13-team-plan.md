@@ -16,15 +16,17 @@ Nothing else starts until these exist on `main`:
 2. `db/migrations/0001_init.sql` from 03-data-model.md (C).
 3. `MODULE.bazel` skeleton + `.bazelversion` (C).
 4. Neon project created, dev branch per member (C).
-5. Resolve blocking items in 15-open-decisions.md marked **Hour 0**.
+5. Qdrant Cloud free cluster created (version checked ≥ 1.20), read-only key for the API and
+   write key for the worker, stored in each member's `.env` (D).
+6. Resolve blocking items in 15-open-decisions.md marked **Hour 0**.
 
 ## Timeline
 
 | Hours | A — iOS | B — Android | C — API | D — Worker + Web |
 |-------|---------|-------------|---------|------------------|
 | 0–1 | Bazel iOS app builds on Mac; **test Share Extension + App Group** | Bazel Android app builds; share intent receives text | Contract + migrations + auth spike (Neon Auth JWT verify) | **Test yt-dlp on 10 real reels**; worker skeleton claims jobs |
-| 1–3 | Sign in, team join, API client | Sign in, team join, API client | `/me`, teams, invites, `POST/GET /items`, uploads | Normalise, classify, article/docs/skill extractors, chunk + embed |
-| 3–5 | Share Extension saves URL/text/image | Share saves URL/text/image | Search endpoint (+ `/internal/embed` call), SSE | Reel/video pipeline (yt-dlp, ffmpeg, Whisper, frames, OCR) |
+| 1–3 | Sign in, team join, API client | Sign in, team join, API client | `/me`, teams, invites, `POST/GET /items`, uploads | Normalise, classify, article/docs/skill extractors, chunk + embed, create Qdrant collections + payload indexes, upsert points |
+| 3–5 | Share Extension saves URL/text/image | Share saves URL/text/image | Search endpoint (`/internal/embed` call + Qdrant hybrid query + Neon lookup), SSE | Reel/video pipeline (yt-dlp, ffmpeg, Whisper, frames, OCR) |
 | 5–7 | Library + live updates | Library + live updates | MCP: `ground`, `find_skill`, `find_docs`, `find_references` | Web: login, library, save page |
 | 7–9 | Item detail + search | Item detail + search | MCP tokens, logging, rate limits | Map job (UMAP, HDBSCAN, names) |
 | 9–11 | Save screen (files, `.md`), collections | Save screen, collections | Map endpoints, collections, deploy to demo host | Web map visualizer, search page |
@@ -38,7 +40,7 @@ Nothing else starts until these exist on `main`:
 | Time | Must be true |
 |------|--------------|
 | End of hour 1 | Each platform builds (Bazel or fallback tool per 11 §6); reel test result known; auth approach confirmed |
-| End of hour 5 | A link shared from a phone becomes a `ready` item with chunks in Neon |
+| End of hour 5 | A link shared from a phone becomes a `ready` item with chunks in Neon and points in Qdrant |
 | End of hour 9 | Search works from all clients; `ground` returns a skill + docs |
 | End of hour 12 | Full demo script (14) runs end to end once |
 

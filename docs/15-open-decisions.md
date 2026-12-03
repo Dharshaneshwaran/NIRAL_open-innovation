@@ -17,7 +17,7 @@ result and the date when resolved.
 | D8 | Whisper model size | `tiny` / `base` / `small` (measure speed vs quality on demo host) | Hour 3 | D | |
 | D9 | OpenAPI: generated from Rust (`utoipa`) or hand-written | — | Hour 0 | C | |
 | D10 | Skill detection rule | Define from the team's real skill files (`ponytail.md`, `hairlineskill.md`) | Hour 1 | D | |
-| D11 | Map image-only items | Option A (separate visual group) / B (CLIP for all) | Hour 9 | D | |
+| D11 | Map image-only items | Option A (separate visual group) / B (SigLIP 2 for all, see 10 section 1) | Hour 9 | D | |
 | D12 | Map thresholds | First run after N items (default 20); full rerun at +20 % | Hour 9 | D | |
 | D13 | Upload size limit and accepted types | default 25 MB; list in 04 §3.3 | Hour 1 | C | |
 | D14 | Signed URL expiry | default 15 min | Hour 3 | C | |
@@ -28,12 +28,14 @@ result and the date when resolved.
 | D19 | Hackathon rules on scraping third-party platforms | Read the rules | Hour 0 | Team | |
 | D20 | How Bazel reads npm packages when the team uses bun | (a) `bun install --yarn` writes `yarn.lock` and `npm_translate_lock(yarn_lock=...)` reads it (untested); (b) add `pnpm-lock.yaml` only for Bazel, bun for everything else; (c) bun only for local dev, pnpm for the web app. `aspect_rules_js` 3.6.1 has no `bun.lock` support | Hour 1 | D | Open. Team chose bun for JS tooling (R9). |
 | D21 | API details missing from `04-api-spec.md`, proposed in `api/openapi.yaml` (each marked [OPEN] there) | List/detail/similar/collections/`events/ticket` response bodies; where `existing_item_id` sits in the 409 body; `X-Team-Id` is not sent to `/v1/me`, `POST /v1/teams` and `POST /v1/invites/{code}/accept` (04 and 12 say every request) | Hour 0 | C | |
+| D22 | Qdrant Cloud cluster: region and account owner | Free cluster in a region near the API host (Neon is AWS us-east-2); owner keeps it active (free clusters are suspended after 1 week unused, deleted after 4 weeks) | Hour 0 | D | |
+| D23 | Evaluate EmbeddingGemma 2 (text, image, video, audio in one 768-d space, Apache-2.0) as a later replacement | Only after V28; needs PyTorch + sentence-transformers in the worker | After demo | D | |
 
 ## 2. Facts to verify hands-on (from documentation or search, not yet tested)
 
 | # | Fact | Source type | Test | Result |
 |---|------|-------------|------|--------|
-| V1 | Neon supports `pgvector` with HNSW indexes on the team's project | Neon docs | `CREATE EXTENSION vector;` + create HNSW index | Partly done 2026-12-02: on the shared Neon project (PostgreSQL 18.7) `vector` 0.8.7 is available, and `0001_init.sql` (13 tables, 28 indexes incl. both HNSW indexes) ran inside a transaction that was rolled back. Nothing is applied yet. Search with HNSW still untested. |
+| V1 | ~~Neon supports `pgvector` with HNSW indexes~~ | — | — | No longer needed: vectors moved to Qdrant (ADR 0007). Neon check done 2026-12-03: the new `0001_init.sql` (14 tables, 26 indexes, no vector columns) ran in a rolled-back transaction on PostgreSQL 18.7. |
 | V2 | Neon Auth (managed Better Auth) is available on the team's plan, and its JWKS URL / issuer / audience for JWT verification | Neon docs, changelog | Sign in on web, verify JWT in Rust | |
 | V3 | A workable sign-in flow for **native** iOS and Android apps with Neon Auth | Not found in research | Prototype in hour 1 | |
 | V4 | Neon object storage availability on the plan and support for pre-signed upload/download URLs | Neon changelog (5 GB on free plan was reported) | Upload + signed GET | |
@@ -46,16 +48,21 @@ result and the date when resolved.
 | V11 | Reddit unauthenticated `.json` blocked (since May 2026); public API ends March 2027 | News/blog posts | Try one fetch from worker host | |
 | V12 | X post pages give no useful OpenGraph without JS; X API is pay-per-read | X docs, blogs | Try one fetch | |
 | V13 | Threads oEmbed works without an access token | Meta docs, WordPress ticket | Try one public post | |
-| V14 | fastembed provides `BAAI/bge-small-en-v1.5` and CLIP ViT-B/32 image + text models; exact model ids | fastembed docs | Load both, embed sample | |
+| V14 | fastembed model ids for the chosen models | fastembed 0.9.1 source | Load both, embed sample | Done 2026-12-03 (fastembed 0.9.1, Windows CPU): `ibm-granite/granite-embedding-small-english-r2` 384 d and `google/siglip2-base-patch16-224` 768 d load and run; SigLIP 2 needs `PYTHONUTF8=1` on Windows. See ADR 0008 |
 | V15 | Native wheels (onnxruntime, ctranslate2, numba) work under `rules_python` on the worker host | — | `bazel run //services/worker` on host | |
 | V16 | iOS Share Extension with App Group + Keychain sharing builds under `rules_apple` | No current example found | Build + share on device | |
 | V17 | `rules_kotlin` Compose example builds with pinned versions; `bazel mobile-install` works | rules_kotlin docs | Build example | |
 | V18 | `rules_js` Vite example (`examples/vite6`) builds with pinned versions | rules_js repo | Build example | |
 | V19 | Share Extension memory limit | Apple docs | Share 5 large photos | |
-| V20 | pgvector HNSW + `WHERE` filter returns enough rows at our scale; `hnsw.ef_search` tuning on Neon | pgvector docs | Search with type filter | |
+| V20 | ~~pgvector HNSW + `WHERE` filter recall~~ | — | — | No longer applies (Qdrant filterable HNSW, ADR 0007). Replaced by V26 |
 | V21 | Transcription time of a 60 s reel on the demo host | — | Measure | |
 | V22 | UMAP time for 5,000 items on the demo host | — | Measure with synthetic vectors | |
 | V23 | The pinned Bazel 9.3.3 and module versions in `MODULE.bazel` resolve together | BCR, rulesets docs | `bazel mod graph` on macOS or Linux (no Bazel on the Windows setup machine) | Not done. 2026-12-03: Bazelisk (`@bazel/bazelisk` 1.28.1, installed with bun) downloaded Bazel 9.3.3, but Windows Application Control blocked running the downloaded `bazel.exe` on the setup PC. The policy was not bypassed. Needs an exception from the PC owner, or run on macOS/Linux. |
+| V24 | Qdrant Cloud cluster version is ≥ 1.20 (BM25 scoring on full-text index) and strict mode behaviour on our collections | Qdrant docs | `GET /` on the cluster; create collection + indexes; filter on an unindexed field must be rejected | |
+| V25 | Exact Query API JSON for a BM25 text prefetch combined with a dense prefetch and RRF, in Rust `qdrant-client` 1.20 | Qdrant "Full-Text Search", "Hybrid Search" docs | One hybrid query returning both kinds of hits | |
+| V26 | Team filter isolation: a query with team A's filter never returns team B's points | Qdrant multitenancy docs | Two teams, same text, check results | |
+| V27 | Search latency from the API host: `/internal/embed` + Qdrant query + Neon lookup < 800 ms | — | Measure p50/p95 on the demo host | |
+| V28 | Retrieval quality on our own content: granite-small-r2 vs bge-small, SigLIP 2 vs CLIP | Published numbers are vendor numbers (ADR 0008) | 30 real queries, count hits in top 5 | |
 
 ## 3. Resolved
 
@@ -71,3 +78,5 @@ result and the date when resolved.
 | R8 | Team size | 4 | 2026-12-03 |
 | R9 | JavaScript/TypeScript package manager | bun (version 1.4.5 installed; latest release on 2026-12-02). Bazel integration: see D20 | 2026-12-02 |
 | R10 | Neon project and database | Neon database `neondb` (PostgreSQL 18.7). Connection string kept only in the git-ignored `.env`. Connection and `0001_init.sql` dry run (rolled back) checked on 2026-12-02; no schema applied yet | 2026-12-02 |
+| R11 | Vector database | Qdrant (Cloud free tier for the hackathon); Neon keeps app data and all text; pgvector not used (ADR 0007) | 2026-12-03 |
+| R12 | Embedding models | Text: `ibm-granite/granite-embedding-small-english-r2` (384). Images: `google/siglip2-base-patch16-224` (768). Keyword: Qdrant BM25 on full-text index (ADR 0008) | 2026-12-03 |

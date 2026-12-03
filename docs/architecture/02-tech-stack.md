@@ -26,12 +26,14 @@ setup time and records it in `MODULE.bazel` / lock files. Nothing below assumes 
 |------|--------|--------|
 | API language | Rust | Team decision |
 | HTTP framework | Axum (tokio) | Mature async Rust web framework |
-| DB access | sqlx (Postgres) + `pgvector` crate | Compile-time checked SQL, vector type |
+| DB access | sqlx (Postgres) | Compile-time checked SQL |
+| Vector DB access (API) | `qdrant-client` crate (official, gRPC; 1.20.0 on crates.io on 2026-12-03) | Read-only search queries (ADR 0007) |
 | JWT | `jsonwebtoken` crate + JWKS fetch/cache | Verify Neon Auth tokens [VERIFY JWKS URL] |
 | MCP | `rmcp` (official Rust MCP SDK), Streamable HTTP server transport | Official SDK; note: listed as Tier 3 maturity [VERIFY]. Fallback: Python MCP SDK in the worker process |
 | OpenAPI | `utoipa` to generate `openapi.json` from handlers [OPEN] or hand-written `api/openapi.yaml` | Single contract for Swift/Kotlin/TS |
 | Worker language | Python | yt-dlp, Whisper, trafilatura, UMAP are Python tools |
 | Worker structure | Plain asyncio loop + small FastAPI app for `/internal/embed` | Simple |
+| Vector DB access (worker) | `qdrant-client` Python package (official; 1.20.0 on PyPI on 2026-12-03) | Create collections and payload indexes, upsert and delete points |
 | Python packaging | `uv` lock file, consumed by `rules_python` (`pip.parse`) | Reproducible |
 
 ## 3. Content processing (worker)
@@ -47,8 +49,9 @@ setup time and records it in `MODULE.bazel` / lock files. Nothing below assumes 
 | OCR (on-screen text, screenshots) | [OPEN] RapidOCR (ONNX, pip) or Tesseract | Test both on 10 screenshots, keep the better one |
 | PDF | `pypdf` (fallback `pdfplumber`) | |
 | GitHub | GitHub REST API (README, description, topics) | Unauthenticated rate limit is low; use a token [OPEN] |
-| Text embeddings | `fastembed` with `BAAI/bge-small-en-v1.5` (384 dims) [VERIFY model availability] | Local, free |
-| Image embeddings | `fastembed` CLIP ViT-B/32 image + text models (512 dims) [VERIFY model names] | Text→image search |
+| Text embeddings | `fastembed` 0.9.1 with `ibm-granite/granite-embedding-small-english-r2` (384 dims) | Local, free, CPU; chosen in ADR 0008 (loaded and timed on 2026-12-03) |
+| Image embeddings | `fastembed` 0.9.1 with `google/siglip2-base-patch16-224` image + text towers (768 dims) | Text→image search; chosen in ADR 0008 (loaded and timed on 2026-12-03) |
+| Keyword search | Qdrant BM25 scoring on a full-text payload index (Qdrant ≥ 1.20); fallback fastembed `Qdrant/bm25` sparse vectors | No extra model (ADR 0008) |
 | 2D layout | `umap-learn` | |
 | Clustering | `hdbscan` via scikit-learn (`sklearn.cluster.HDBSCAN`) | |
 | Cluster naming | c-TF-IDF keywords; LLM name if provider configured | |
@@ -58,7 +61,8 @@ setup time and records it in `MODULE.bazel` / lock files. Nothing below assumes 
 
 | Area | Choice | Reason |
 |------|--------|--------|
-| Database | Neon Postgres + `pgvector` | Team decision; vectors next to relational data |
+| Database | Neon Postgres (app data and all extracted text) | Team decision (ADR 0002) |
+| Vector database | Qdrant: Qdrant Cloud free cluster for the hackathon, Docker as fallback (server 1.20.3 latest on 2026-12-03) | Vector search is the core feature; filter-aware HNSW, tenant index, built-in dense + BM25 fusion (ADR 0007) |
 | Auth | Neon Auth (managed, built on Better Auth) [VERIFY client SDK support for Swift/Kotlin] | Included with Neon |
 | File storage | Neon object storage [VERIFY availability on the team's plan]; fallback Cloudflare R2 / any S3 | Images, frames, PDFs, md files |
 | Live updates | Server-Sent Events from Rust API | One-way updates are enough |
@@ -78,6 +82,8 @@ setup time and records it in `MODULE.bazel` / lock files. Nothing below assumes 
 |----------|-----|
 | Expo / React Native | Team chose native iOS + Android |
 | Supabase | Team chose Neon |
+| pgvector (vectors inside Neon) | Works at our scale, but the team chose a dedicated vector database; see ADR 0007 for the comparison |
+| Larger embedding models (Qwen3-Embedding, EmbeddingGemma 2) | Too slow on CPU or not yet tested; see ADR 0008 |
 | Rust for content processing | Key tools (yt-dlp, trafilatura, UMAP) are Python |
 | Message broker (Redis, RabbitMQ) | Not needed at team scale; Postgres queue is enough |
 | Server-side scraping of X/Reddit via official APIs | X API is pay-per-read; Reddit blocked unauthenticated JSON in 2026 [VERIFY] |

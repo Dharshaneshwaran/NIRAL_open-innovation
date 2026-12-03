@@ -1,7 +1,7 @@
 # HyperMind
 
 A shared team memory: save reels, social posts, articles, docs, UI references and skill
-files from your phone; HyperMind extracts their content into a vector database, shows it
+files from your phone; HyperMind extracts their content into a vector database (Qdrant, with app data in Neon Postgres), shows it
 as a library and a map, and lets AI coding tools (OpenCode, Kiro) look things up over MCP
 instead of guessing.
 

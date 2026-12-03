@@ -6,7 +6,8 @@ clients only draw points.
 
 ## 1. Input vector per item
 
-Each `ready` item has `items.embedding` (384-d) = embedding of its **map document**:
+Each `ready` item has one 384-d vector in the Qdrant `items` collection (03 section 4) =
+embedding of its **map document**:
 
 | Item type | Map document |
 |-----------|--------------|
@@ -19,16 +20,17 @@ Each `ready` item has `items.embedding` (384-d) = embedding of its **map documen
 **Known gap:** a UI screenshot with no text, no note and no AI description has an almost
 empty map document. Options [OPEN — test with real data]:
 - A (default): such items are excluded from the text map and shown in a separate
-  "Visual only (n)" group laid out by CLIP image vectors.
-- B: use CLIP for all items in one space (text items via the CLIP text encoder). CLIP is
-  known to place images and texts in separate regions (a "modality gap"), so this may
-  create two islands instead of topic clusters. Only adopt if testing shows it works.
+  "Visual only (n)" group laid out by its SigLIP 2 image vectors (Qdrant `images`).
+- B: use SigLIP 2 for all items in one space (text items via its text encoder). CLIP-style
+  models were reported to place images and texts in separate regions (a "modality gap");
+  SigLIP 2 is also trained contrastively, so this may create two islands instead of topic
+  clusters. Its text tower also truncates at 64 tokens. Only adopt if testing shows it works.
 
 ## 2. Algorithm
 
 | Step | Method | Starting parameters [OPEN: tune on real data] |
 |------|--------|-----------------------------------------------|
-| 1. Select | All `ready` items of the team with an embedding | — |
+| 1. Select | All points of the team in Qdrant `items` (scroll with the `team_id` filter, `with_vectors`) | — |
 | 2. Reduce | UMAP to 2D, metric `cosine` | `n_neighbors=15`, `min_dist=0.1`, `random_state=42` |
 | 3. Cluster | HDBSCAN on a 5–10-d UMAP projection (clusters are more stable than on 2D) | `min_cluster_size=max(5, n/50)`, `min_samples=3` |
 | 4. Name | c-TF-IDF: per cluster, top terms from titles + map documents vs. all other clusters | top 3–5 terms |
@@ -43,7 +45,7 @@ UMAP produces a different layout on every full run, which is confusing.
 
 - Fixed `random_state`.
 - Between full runs, new items are placed by **nearest neighbours**: average position of
-  their 5 nearest already-mapped items (by cosine on `items.embedding`), with a small
+  their 5 nearest already-mapped items (Qdrant nearest-neighbour query on `items`), with a small
   jitter. They inherit the most common cluster of those neighbours.
 - A full recompute happens when new items since the last full run exceed 20 % of mapped
   items, or on demand (`POST /v1/map/refresh`).

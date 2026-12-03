@@ -46,7 +46,8 @@ MSYS path-conversion issues. Members on Windows work inside WSL2 with the repo c
 in the Linux filesystem (not `/mnt/c` or `/mnt/d`) for speed.
 
 Other required tools per machine: Bazelisk (reads `.bazelversion`), Android SDK (+
-`ANDROID_HOME`) for Android builders, Xcode for iOS, `ffmpeg` on the worker host.
+`ANDROID_HOME`) for Android builders, Xcode for iOS, `ffmpeg` on the worker host, and about
+2 GB of disk on the worker host for the embedding models (ADR 0008).
 
 ## 3. MODULE.bazel (structure)
 
@@ -138,7 +139,7 @@ bazel run   //db:migrate
 
 | Risk | Mitigation |
 |------|------------|
-| Native Python wheels (onnxruntime, ctranslate2 for faster-whisper, numba for UMAP) under `rules_python` on different OS/CPU | Worker host is one platform (Linux x86_64 or macOS arm64); pin the platform in `pip.parse`; test in hour 1 |
+| Native Python wheels (onnxruntime for fastembed, ctranslate2 for faster-whisper, numba for UMAP) under `rules_python` on different OS/CPU | Worker host is one platform (Linux x86_64 or macOS arm64); pin the platform in `pip.parse`; test in hour 1 |
 | iOS Share Extension entitlements/App Groups under Bazel | No current public example found during research; test in hour 1–2 on the Mac |
 | Compose + rules_kotlin compiler plugin setup | Start from rules_kotlin's Compose example |
 | Vite under rules_js | Start from rules_js `examples/vite6` |
@@ -157,6 +158,6 @@ Local disk cache in `.bazelrc` (`--disk_cache=~/.cache/bazel-disk`). Remote cach
 
 - `.env` files are git-ignored; a committed `.env.example` lists every variable with no
   values.
-- Variables: `DATABASE_URL`, `NEON_AUTH_JWKS_URL`, `NEON_AUTH_ISSUER`, `STORAGE_*`,
+- Variables: `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `NEON_AUTH_JWKS_URL`, `NEON_AUTH_ISSUER`, `STORAGE_*`,
   `INTERNAL_KEY`, `WORKER_URL`, `INSTAGRAM_COOKIES_FILE`, `GITHUB_TOKEN`, `LLM_PROVIDER`,
   `LLM_API_KEY` [names final once 15-open-decisions are resolved].
