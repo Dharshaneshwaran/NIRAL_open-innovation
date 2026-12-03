@@ -52,3 +52,7 @@ Thumbs.db
 *.out
 *.toc
 *.synctex.gz
+
+# Local scratch scripts
+*.tmp.ts
+*.tmp.py
