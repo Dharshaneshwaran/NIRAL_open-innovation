@@ -31,7 +31,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import kotlin.math.hypot
 
 private val MapInk = Color(0xFF202522)
@@ -68,7 +67,7 @@ fun TeamMapScreen(
             OutlinedButton(onClick = onRefresh, enabled = !loading) { Text("Refresh") }
         }
         Text(
-            "Similar saved items appear near one another. Tap a point to see its item.",
+            "Related saved items sit near one another. Tap any point to inspect its item.",
             color = MapMuted,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -78,12 +77,15 @@ fun TeamMapScreen(
                 modifier = Modifier.fillMaxWidth().height(260.dp),
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
-            error != null -> MapMessageCard(
-                title = "Map data is unavailable",
-                message = error,
-                action = "Try again",
-                onAction = onRefresh,
-            )
+            error != null -> {
+                VectorPlanePreview(Modifier.fillMaxWidth().height(240.dp))
+                MapMessageCard(
+                    title = "Waiting for map data",
+                    message = error,
+                    action = "Try again",
+                    onAction = onRefresh,
+                )
+            }
             data != null && data.points.isNotEmpty() -> {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -142,14 +144,44 @@ fun TeamMapScreen(
                 action = "Refresh",
                 onAction = onRefresh,
             )
-            else -> MapMessageCard(
-                title = "No vector map yet",
-                message = "The backend has not created a map layout for this team.",
-                action = "Refresh",
-                onAction = onRefresh,
-            )
+            else -> {
+                VectorPlanePreview(Modifier.fillMaxWidth().height(240.dp))
+                MapMessageCard(
+                    title = "No vector map yet",
+                    message = "The backend has not created a map layout for this team.",
+                    action = "Refresh",
+                    onAction = onRefresh,
+                )
+            }
         }
         Text("This is a 2D projection of team item vectors.", color = MapMuted, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun VectorPlanePreview(modifier: Modifier = Modifier) {
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MapBackground)) {
+        Canvas(modifier = modifier.padding(10.dp)) {
+            val left = 24.dp.toPx()
+            val right = size.width - 24.dp.toPx()
+            val top = 16.dp.toPx()
+            val bottom = size.height - 16.dp.toPx()
+            val centerX = (left + right) / 2f
+            val centerY = (top + bottom) / 2f
+            val axisX = (right - left) * 0.43f
+            val axisY = (bottom - top) * 0.23f
+            fun project(x: Float, y: Float) = Offset(
+                centerX + (x - y) * axisX,
+                centerY + (x + y - 1f) * axisY,
+            )
+            for (index in 0..5) {
+                val fraction = index / 5f
+                drawLine(MapGrid, project(fraction, 0f), project(fraction, 1f), 1.dp.toPx())
+                drawLine(MapGrid, project(0f, fraction), project(1f, fraction), 1.dp.toPx())
+            }
+            drawLine(MapInk, project(0f, 0f), project(1f, 0f), 2.dp.toPx())
+            drawLine(MapInk, project(0f, 0f), project(0f, 1f), 2.dp.toPx())
+        }
     }
 }
 
@@ -186,20 +218,28 @@ private fun EmbeddingPlot(data: TeamMap, modifier: Modifier, onSelectPoint: (Map
         val top = 22.dp.toPx()
         val right = size.width - 20.dp.toPx()
         val bottom = size.height - 30.dp.toPx()
-        val width = right - left
-        val height = bottom - top
+        // Draw a perspective 2D projection plane. The API returns x/y coordinates,
+        // so this keeps the familiar vector-space look without inventing a third axis.
+        val centerX = (left + right) / 2f
+        val centerY = (top + bottom) / 2f
+        val axisX = (right - left) * 0.43f
+        val axisY = (bottom - top) * 0.23f
+        fun project(nx: Float, ny: Float) = Offset(
+            x = centerX + (nx - ny) * axisX,
+            y = centerY + (nx + ny - 1f) * axisY,
+        )
         for (index in 0..5) {
             val fraction = index / 5f
-            val x = left + width * fraction
-            val y = top + height * fraction
-            drawLine(MapGrid, Offset(x, top), Offset(x, bottom), strokeWidth = 1.dp.toPx())
-            drawLine(MapGrid, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
+            drawLine(MapGrid, project(fraction, 0f), project(fraction, 1f), strokeWidth = 1.dp.toPx())
+            drawLine(MapGrid, project(0f, fraction), project(1f, fraction), strokeWidth = 1.dp.toPx())
         }
-        drawLine(MapInk, Offset(left, top), Offset(left, bottom), strokeWidth = 2.dp.toPx())
-        drawLine(MapInk, Offset(left, bottom), Offset(right, bottom), strokeWidth = 2.dp.toPx())
+        drawLine(MapInk, project(0f, 0f), project(1f, 0f), strokeWidth = 2.dp.toPx())
+        drawLine(MapInk, project(0f, 0f), project(0f, 1f), strokeWidth = 2.dp.toPx())
 
         points.forEach { point ->
-            val location = projectPoint(point, minX, rangeX, minY, rangeY, left, top, right, bottom)
+            val nx = ((point.x - minX) / rangeX).coerceIn(0f, 1f)
+            val ny = ((point.y - minY) / rangeY).coerceIn(0f, 1f)
+            val location = project(nx, ny)
             val clusterIndex = point.clusterId?.let { id -> data.clusters.indexOfFirst { it.id == id } } ?: -1
             val color = if (clusterIndex < 0) Color(0xFF8C9290) else ClusterPalette[clusterIndex % ClusterPalette.size]
             drawCircle(color = color, radius = 6.dp.toPx(), center = location)
@@ -220,7 +260,14 @@ private fun projectPoint(
 ): Offset {
     val nx = ((point.x - minX) / rangeX).coerceIn(0f, 1f)
     val ny = ((point.y - minY) / rangeY).coerceIn(0f, 1f)
-    return Offset(left + nx * (right - left), bottom - ny * (bottom - top))
+    val centerX = (left + right) / 2f
+    val centerY = (top + bottom) / 2f
+    val axisX = (right - left) * 0.43f
+    val axisY = (bottom - top) * 0.23f
+    return Offset(
+        x = centerX + (nx - ny) * axisX,
+        y = centerY + (nx + ny - 1f) * axisY,
+    )
 }
 
 @Composable
