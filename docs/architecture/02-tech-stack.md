@@ -43,10 +43,10 @@ setup time and records it in `MODULE.bazel` / lock files. Nothing below assumes 
 | URL normalise / redirects | `httpx` | Follow redirects, strip tracking params |
 | Article/docs text | `trafilatura` | Fallback `readability-lxml` |
 | HTML metadata | `extruct` or BeautifulSoup for OpenGraph / JSON-LD | |
-| Video/reel download | `yt-dlp` | Instagram requires logged-in cookies [VERIFY] |
-| Audio/frames | `ffmpeg` (system binary) | Must be on the worker host |
-| Speech to text | `faster-whisper` (model size [OPEN]: `small` default) | CPU OK for short clips |
-| OCR (on-screen text, screenshots) | [OPEN] RapidOCR (ONNX, pip) or Tesseract | Test both on 10 screenshots, keep the better one |
+| Video/reel download | `yt-dlp` 2026.11.23 with `yt-dlp-ejs` and a JavaScript runtime (`node`) for YouTube | Instagram returns no media without a logged-in cookies file (tested 2026-12-03, D3) |
+| Audio/frames | PyAV 18.1.1 (bundles FFmpeg libraries) | No system ffmpeg needed; single-file formats are downloaded so nothing is merged |
+| Speech to text | `faster-whisper` 1.2.1, model `small`, int8, CPU (D8, measured) | 57 s of audio in 9.2 s on the setup PC |
+| OCR (on-screen text, screenshots) | RapidOCR 3.10.0 (ONNX, pip) (D7) | Tesseract not compared: needs a system install |
 | PDF | `pypdf` (fallback `pdfplumber`) | |
 | GitHub | GitHub REST API (README, description, topics) | Unauthenticated rate limit is low; use a token [OPEN] |
 | Text embeddings | `fastembed` 0.9.1 with `ibm-granite/granite-embedding-small-english-r2` (384 dims) | Local, free, CPU; chosen in ADR 0008 (loaded and timed on 2026-12-03) |

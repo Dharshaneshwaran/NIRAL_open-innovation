@@ -1,6 +1,6 @@
 import pytest
 
-from hypermind_worker.jobs import note_title
+from hypermind_worker.jobs import extract_skill, note_title
 from hypermind_worker.extract import classify_html, split_paragraphs, split_sections
 from hypermind_worker.links import FetchError, assert_public_host, classify_url, normalize_url, url_hash
 
@@ -32,6 +32,7 @@ def test_url_hash_is_sha256_hex():
     "url, expected",
     [
         ("https://instagram.com/reel/ABC", "reel"),
+        ("https://instagram.com/instagram/reel/DgdXP7MBPFz", "reel"),
         ("https://youtube.com/watch?v=1", "video"),
         ("https://youtu.be/1", "video"),
         ("https://x.com/u/status/1", "social_post"),
@@ -89,3 +90,10 @@ def test_note_title():
     long = note_title("word " * 40)
     assert long.endswith("…") and len(long) <= 81
     assert note_title("   ") is None
+
+
+def test_extract_skill_sections():
+    ex = extract_skill("# Ponytail\nUse for coming-soon pages.\n## Layout\nCentered hero.\n## Colors\nDark background.")
+    assert ex.item_type == "skill" and ex.title == "Ponytail"
+    assert [p.heading for p in ex.parts] == ["Ponytail", "Ponytail > Layout", "Ponytail > Colors"]
+    assert all(p.kind == "skill_section" for p in ex.parts)

@@ -3,12 +3,22 @@
 mod account;
 mod auth;
 mod error;
+mod events;
 mod items;
+mod map;
+mod mcp;
 mod search;
+mod sessions;
+mod storage;
+mod tokens;
 mod urls;
 mod worker;
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -28,19 +38,57 @@ pub struct AppState {
     pub worker: WorkerClient,
     pub dev_auth: Option<DevAuth>,
     pub members: Arc<auth::MemberCache>,
+    pub mcp_limits: Arc<mcp::RateLimiter>,
+    pub login_limits: Arc<sessions::LoginLimiter>,
+    pub storage: Option<storage::Storage>,
 }
 
 /// Builds the HTTP router. Kept separate from `main` so tests can call it directly.
 pub fn app(state: AppState) -> Router {
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+    };
+    // Stateless JSON responses (no MCP sessions to keep). Host validation stays at the rmcp
+    // default (loopback only, DNS-rebinding protection) until the API has a public host (D2).
+    let mut config = StreamableHttpServerConfig::default();
+    config.legacy_session_mode = false;
+    config.json_response = true;
+    let mcp_state = state.clone();
+    let mcp_service = StreamableHttpService::new(
+        move || Ok(mcp::HyperMindMcp::new(mcp_state.clone())),
+        LocalSessionManager::default().into(),
+        config,
+    );
+    // route_layer: the token check applies to /mcp only, not to the fallback of the merged router.
+    let mcp_routes = Router::new()
+        .route_service("/mcp", mcp_service)
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            mcp::auth_layer,
+        ));
+
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/v1/auth/login", post(sessions::login))
+        .route("/v1/auth/logout", post(sessions::logout))
         .route("/v1/me", get(account::me))
         .route("/v1/teams", post(account::create_team))
+        .route("/v1/events", get(events::stream_events))
         .route("/v1/items", post(items::create_item).get(items::list_items))
         .route("/v1/items/{id}", get(items::get_item))
+        .route("/v1/items/{id}/retry", post(items::retry_item))
         .route("/v1/search", get(search::search))
+        .route("/v1/map", get(map::get_map))
+        .route("/v1/tokens", get(tokens::list).post(tokens::create))
+        .route("/v1/tokens/{id}", axum::routing::delete(tokens::revoke))
         .with_state(state)
+        .merge(mcp_routes)
+        // Nothing may hang forever: any request still running after 60 s gets 408.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(60),
+        ))
 }
 
 /// `GET /healthz`: 200 `ok` while the process is up (04 section 3.10).
@@ -50,13 +98,18 @@ async fn healthz() -> &'static str {
 
 /// `GET /readyz`: 200 if Neon, Qdrant and the worker are reachable, else 503.
 async fn readyz(State(st): State<AppState>) -> StatusCode {
-    let db = sqlx::query("SELECT 1").execute(&st.db).await.is_ok();
-    let qd = st
-        .qdrant
-        .collection_exists(search::CHUNKS)
+    let limit = Duration::from_secs(5);
+    let db = matches!(
+        tokio::time::timeout(limit, sqlx::query("SELECT 1").execute(&st.db)).await,
+        Ok(Ok(_))
+    );
+    let qd = matches!(
+        tokio::time::timeout(limit, st.qdrant.collection_exists(search::CHUNKS)).await,
+        Ok(Ok(true))
+    );
+    let wk = tokio::time::timeout(limit, st.worker.healthy())
         .await
         .unwrap_or(false);
-    let wk = st.worker.healthy().await;
     if db && qd && wk {
         StatusCode::OK
     } else {
@@ -66,6 +119,13 @@ async fn readyz(State(st): State<AppState>) -> StatusCode {
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (see .env.example)"))
+}
+
+fn is_private_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => ip.is_unique_local(),
+    }
 }
 
 /// Neon connection string with `channel_binding` removed: sqlx does not support channel
@@ -98,16 +158,25 @@ async fn main() {
         .expect("HYPERMIND_API_ADDR must be host:port");
 
     let dev_auth = if std::env::var("HYPERMIND_DEV_AUTH").as_deref() == Ok("1") {
+        let allow_private_lan = std::env::var("HYPERMIND_DEV_AUTH_ALLOW_LAN").as_deref() == Ok("1");
         assert!(
-            addr.ip().is_loopback(),
-            "HYPERMIND_DEV_AUTH=1 is only allowed when HYPERMIND_API_ADDR is a loopback address"
+            addr.ip().is_loopback() || (allow_private_lan && is_private_lan_ip(addr.ip())),
+            "development auth requires loopback, or a private IP and HYPERMIND_DEV_AUTH_ALLOW_LAN=1"
         );
         let token = env("HYPERMIND_DEV_TOKEN");
         assert!(
             token.len() >= 32,
             "HYPERMIND_DEV_TOKEN must be at least 32 characters"
         );
-        tracing::warn!("development auth is ON (loopback only); Neon Auth is not implemented yet");
+        if addr.ip().is_loopback() {
+            tracing::warn!(
+                "development auth is ON (loopback only); Neon Auth is not implemented yet"
+            );
+        } else {
+            tracing::warn!(
+                "development auth is exposed over unencrypted HTTP on a private LAN; do not use outside a trusted network"
+            );
+        }
         Some(DevAuth {
             token,
             user_id: env("HYPERMIND_DEV_USER_ID"),
@@ -116,9 +185,15 @@ async fn main() {
         None
     };
 
+    // Neon closes idle connections and its compute can scale to zero. Short-lived pooled
+    // connections plus a ping before use avoid requests waiting on a dead socket.
     let db = PgPoolOptions::new()
         .max_connections(10)
-        .acquire_timeout(Duration::from_secs(10))
+        .min_connections(1)
+        .acquire_timeout(Duration::from_secs(8))
+        .idle_timeout(Some(Duration::from_secs(60)))
+        .max_lifetime(Some(Duration::from_secs(15 * 60)))
+        .test_before_acquire(true)
         .connect_with(pg_options(&env("DATABASE_URL")))
         .await
         .expect("cannot connect to DATABASE_URL");
@@ -136,6 +211,9 @@ async fn main() {
         worker,
         dev_auth,
         members: Arc::default(),
+        mcp_limits: Arc::default(),
+        login_limits: Arc::default(),
+        storage: storage::Storage::from_env(),
     };
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -147,6 +225,23 @@ async fn main() {
         })
         .await
         .expect("server error");
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::is_private_lan_ip;
+    use std::net::IpAddr;
+
+    #[test]
+    fn private_lan_check_rejects_loopback_and_public_addresses() {
+        assert!(is_private_lan_ip("192.168.1.10".parse::<IpAddr>().unwrap()));
+        assert!(is_private_lan_ip("fd00::1".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip("127.0.0.1".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip("8.8.8.8".parse::<IpAddr>().unwrap()));
+        assert!(!is_private_lan_ip(
+            "2001:4860:4860::8888".parse::<IpAddr>().unwrap()
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +266,9 @@ mod tests {
                 user_id: "dev".into(),
             }),
             members: Arc::default(),
+            mcp_limits: Arc::default(),
+            login_limits: Arc::default(),
+            storage: None,
         }
     }
 
@@ -218,6 +316,25 @@ mod tests {
         assert_eq!(call(req).await.0, StatusCode::BAD_REQUEST);
     }
 
+    #[tokio::test]
+    async fn mcp_without_token_is_401() {
+        let req = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            ))
+            .unwrap();
+        assert_eq!(call(req).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_non_hm_token_without_db() {
+        let req = Request::post("/mcp")
+            .header("authorization", format!("Bearer {}", "t".repeat(32)))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(req).await.0, StatusCode::UNAUTHORIZED);
+    }
     #[test]
     fn strips_channel_binding_only() {
         let o = pg_options("postgresql://u:p@h.example/db?sslmode=require&channel_binding=require");

@@ -66,7 +66,8 @@ def classify_url(normalized: str) -> str | None:
     p = urlsplit(normalized)
     host, path = p.hostname or "", p.path
     segs = [s for s in path.split("/") if s]
-    if host == "instagram.com" and segs[:1] and segs[0] in ("reel", "reels", "tv"):
+    # Also /<account>/reel/<id>, the form Instagram uses on profile pages.
+    if host == "instagram.com" and (segs[:1] and segs[0] in ("reel", "reels", "tv") or segs[1:2] == ["reel"]):
         return "reel"
     if host == "instagram.com" and segs[:1] == ["p"]:
         return "social_post"

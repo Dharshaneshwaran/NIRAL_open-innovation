@@ -64,3 +64,24 @@ export const useSearch = (team: string, q: string, mode: SearchMode, types: Item
     },
     staleTime: 60_000,
   })
+
+export type TokenInfo = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null }
+
+export const useTokens = (team: string) =>
+  useQuery({ queryKey: ['tokens', team], queryFn: () => api<{ tokens: TokenInfo[] }>('/v1/tokens').then(r => r.tokens) })
+
+export function useCreateToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => api<{ id: string; token: string }>('/v1/tokens', { method: 'POST', body: JSON.stringify({ name }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
+  })
+}
+
+export function useRevokeToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/v1/tokens/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
+  })
+}

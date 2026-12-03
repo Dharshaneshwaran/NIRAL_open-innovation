@@ -25,6 +25,8 @@ normalise → classify → extract (type-specific) → build map document
 → write points to Qdrant (03 section 4) → set indexed_at, status ready → event
 ```
 
+**Reels and videos (2026-12-03):** `services/worker/src/hypermind_worker/media.py` implements 4.4 and 4.5 with yt-dlp 2026.11.23 (JavaScript runtime `node` for YouTube, per the yt-dlp README), faster-whisper 1.2.1 (`small`, int8, CPU, VAD on; segments with no_speech_prob > 0.6 and avg_logprob < -1.0 are dropped, which are Whisper's own defaults), PyAV 18.1.1 for frames (it bundles FFmpeg libraries, so no system ffmpeg is needed) and RapidOCR 3.10.0. Videos use one subtitle language (asking for many caused HTTP 429) and fall back to Whisper. Reels: Whisper + 4 frames (1 s, 25/50/75 %) with OCR and SigLIP 2 vectors in `images_v1`; frames have no stored file until object storage exists (migration 0004). Instagram `/p/` links are tried as reels. Without `INSTAGRAM_COOKIES_FILE` Instagram returns no media, so the item is `partial` with "Instagram needs a login…". Verified with a 19 s YouTube video (subtitles), the same clip as a Short (Whisper + frames) and an Instagram reel without cookies; spoken words were found by search with a timestamp.
+
 **Implementation status (2026-12-03):** `services/worker` implements sections 2-5 for `article`,
 `docs` and `page` links and text items. Other types are marked `failed` with a user-safe message
 until their extractors are built. The worker's `User-Agent` includes the repository URL as contact
@@ -176,6 +178,9 @@ Therefore:
 ### 4.8 `repo`
 - GitHub REST API: description, topics, stars, default branch README (rendered to text,
   split by headings). Token [OPEN] to avoid low unauthenticated limits.
+- Built 2026-12-03 (`services/worker/src/hypermind_worker/github.py`): repo facts become one `body`
+  chunk, README sections become `doc_section` chunks (badges, images and HTML tags removed). No
+  README gives `partial`. 404 is permanent; rate limit and 5xx retry. `GITHUB_TOKEN` is optional (D15).
 
 ### 4.9 `document` (PDF)
 - `pypdf` text per page → chunks; pages with no text layer → render to image → OCR

@@ -17,6 +17,8 @@ class Part:
     kind: str  # chunk_kind enum value
     content: str
     heading: str | None = None
+    start_ms: int | None = None  # transcript and frame timestamps
+    end_ms: int | None = None
 
 
 @dataclass
@@ -28,6 +30,9 @@ class Extracted:
     parts: list[Part] = field(default_factory=list)
     extraction_status: str = "full"  # full | partial | failed
     error: str | None = None
+    duration_ms: int | None = None
+    frames: list = field(default_factory=list)  # media.Frame, for image vectors
+    workdir: object = None  # temp folder of downloaded media; deleted after storing
 
 
 def _ld_types(html: str) -> set[str]:

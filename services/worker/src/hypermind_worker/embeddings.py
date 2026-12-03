@@ -25,6 +25,8 @@ class Embedder(Protocol):
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
 
+    def embed_images(self, paths: list[str]) -> list[list[float]]: ...
+
 
 def l2_normalize(vectors: np.ndarray) -> np.ndarray:
     """Scale each row to length 1. granite-small-r2 output is not normalised (model card)."""
@@ -51,6 +53,7 @@ class FastEmbedEmbedder:
         self._text = TextEmbedding(TEXT_MODEL)
         # SigLIP 2 text tower: embeds query text into the same space as the image vectors.
         self._image_text = TextEmbedding(IMAGE_MODEL)
+        self._image = None
 
     def embed_queries(self, texts: list[str], kinds: list[Kind]) -> dict[str, list[list[float]]]:
         out: dict[str, list[list[float]]] = {}
@@ -70,4 +73,17 @@ class FastEmbedEmbedder:
         vecs = l2_normalize(np.stack(list(self._text.embed(texts, batch_size=32))))
         if vecs.shape[1] != DIMS["text"]:
             raise RuntimeError("text: unexpected vector size")
+        return vecs.tolist()
+
+    def embed_images(self, paths: list[str]) -> list[list[float]]:
+        """SigLIP 2 image vectors (768) for frames and screenshots, same space as image_text queries."""
+        if not paths:
+            return []
+        if self._image is None:  # loaded on first use, so text-only workers start faster
+            from fastembed import ImageEmbedding
+
+            self._image = ImageEmbedding(IMAGE_MODEL)
+        vecs = l2_normalize(np.stack(list(self._image.embed(paths))))
+        if vecs.shape[1] != DIMS["image_text"]:
+            raise RuntimeError("image: unexpected vector size")
         return vecs.tolist()

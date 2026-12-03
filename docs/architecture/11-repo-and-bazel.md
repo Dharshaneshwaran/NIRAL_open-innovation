@@ -48,7 +48,7 @@ with "No suitable shell toolchain found"). Example: `set BAZEL_SH=C:\Program Fil
 WSL2 remains an option.
 
 Other required tools per machine: Bazelisk (reads `.bazelversion`), Android SDK (+
-`ANDROID_HOME`) for Android builders, Xcode for iOS, `ffmpeg` on the worker host, and about
+`ANDROID_HOME`) for Android builders, Xcode for iOS, Node.js (or deno/bun) on the worker host for yt-dlp's YouTube support (no system ffmpeg: PyAV bundles it), and about
 2 GB of disk on the worker host for the embedding models (ADR 0008).
 
 ## 3. MODULE.bazel (structure)

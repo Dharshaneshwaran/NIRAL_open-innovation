@@ -2,8 +2,7 @@
 
 Built with Bazel (`rules_apple`, `rules_swift`) on the team's M5 MacBook. Xcode is
 required on that machine; `rules_xcodeproj` generates an Xcode project for editing and
-debugging. Minimum iOS version [OPEN: decide; must be supported by the pinned Xcode and
-rules_apple].
+debugging. Minimum iOS version: 16.0.
 
 ## 1. Targets
 

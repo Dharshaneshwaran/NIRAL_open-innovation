@@ -32,15 +32,15 @@ const MAX_TAGS: usize = 20;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateItem {
-    url: Option<String>,
-    upload_id: Option<Uuid>,
-    text: Option<String>,
-    shared_text: Option<String>,
-    note: Option<String>,
+    pub url: Option<String>,
+    pub upload_id: Option<Uuid>,
+    pub text: Option<String>,
+    pub shared_text: Option<String>,
+    pub note: Option<String>,
     #[serde(default)]
-    tags: Vec<String>,
-    type_hint: Option<String>,
-    collection_id: Option<Uuid>,
+    pub tags: Vec<String>,
+    pub type_hint: Option<String>,
+    pub collection_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -76,6 +76,7 @@ pub struct ItemSummary {
 
 #[derive(sqlx::FromRow)]
 struct SummaryRow {
+    thumbnail_key: Option<String>,
     id: Uuid,
     item_type: String,
     status: String,
@@ -92,8 +93,10 @@ struct SummaryRow {
     cluster_label: Option<String>,
 }
 
-impl From<SummaryRow> for ItemSummary {
-    fn from(r: SummaryRow) -> Self {
+impl SummaryRow {
+    /// Converts a row, signing the thumbnail link when object storage is configured.
+    fn into_summary(self, st: &AppState) -> ItemSummary {
+        let r = self;
         ItemSummary {
             id: r.id,
             item_type: r.item_type,
@@ -102,7 +105,10 @@ impl From<SummaryRow> for ItemSummary {
             title: r.title,
             source_domain: r.source_domain,
             url: r.url,
-            thumbnail_url: None, // object storage not set up yet (V4)
+            thumbnail_url: r
+                .thumbnail_key
+                .as_deref()
+                .and_then(|k| st.storage.as_ref()?.signed_get(k)),
             summary: r.summary,
             tags: r.tags,
             saved_by: SavedBy {
@@ -119,7 +125,7 @@ impl From<SummaryRow> for ItemSummary {
 }
 
 const SUMMARY_SELECT: &str = "SELECT i.id, i.type::text AS item_type, i.status::text AS status,
-       i.extraction_status::text AS extraction_status, i.title, i.source_domain, i.url, i.summary, i.tags,
+       i.extraction_status::text AS extraction_status, i.title, i.source_domain, i.url, i.summary, i.tags, i.thumbnail_key,
        i.saved_by, m.display_name, i.created_at, c.id AS cluster_id, c.label AS cluster_label
   FROM items i
   LEFT JOIN members m ON m.team_id = i.team_id AND m.user_id = i.saved_by
@@ -127,7 +133,7 @@ const SUMMARY_SELECT: &str = "SELECT i.id, i.type::text AS item_type, i.status::
 
 /// Loads summaries for the given ids in this team (used by search). Order is not preserved.
 pub async fn load_summaries(
-    db: &sqlx::PgPool,
+    st: &AppState,
     team: Uuid,
     ids: &[Uuid],
 ) -> Result<Vec<ItemSummary>, ApiError> {
@@ -135,13 +141,13 @@ pub async fn load_summaries(
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{SUMMARY_SELECT} WHERE i.team_id = $1 AND i.id = ANY($2)")))
         .bind(team)
         .bind(ids)
-        .fetch_all(db)
+        .fetch_all(&st.db)
         .await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+    Ok(rows.into_iter().map(|r| r.into_summary(st)).collect())
 }
 
-async fn load_summary(db: &sqlx::PgPool, team: Uuid, id: Uuid) -> Result<ItemSummary, ApiError> {
-    load_summaries(db, team, &[id])
+async fn load_summary(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemSummary, ApiError> {
+    load_summaries(st, team, &[id])
         .await?
         .pop()
         .ok_or_else(ApiError::not_found)
@@ -166,6 +172,17 @@ pub async fn create_item(
     ctx: TeamCtx,
     Json(body): Json<CreateItem>,
 ) -> Result<(StatusCode, Json<ItemEnvelope<ItemSummary>>), ApiError> {
+    let item = create_item_core(&st, ctx.team_id, &ctx.user_id, body).await?;
+    Ok((StatusCode::ACCEPTED, Json(ItemEnvelope { item })))
+}
+
+/// Validates and stores a new item as `queued` (shared by REST and MCP `save`).
+pub async fn create_item_core(
+    st: &AppState,
+    team: Uuid,
+    user: &str,
+    body: CreateItem,
+) -> Result<ItemSummary, ApiError> {
     let given = [
         body.url.is_some(),
         body.upload_id.is_some(),
@@ -222,7 +239,7 @@ pub async fn create_item(
     if let Some(h) = &hash {
         let existing: Option<(Uuid,)> =
             sqlx::query_as("SELECT id FROM items WHERE team_id = $1 AND url_hash = $2")
-                .bind(ctx.team_id)
+                .bind(team)
                 .bind(h)
                 .fetch_optional(&st.db)
                 .await?;
@@ -236,7 +253,7 @@ pub async fn create_item(
         let ok: Option<(Uuid,)> =
             sqlx::query_as("SELECT id FROM collections WHERE id = $1 AND team_id = $2")
                 .bind(cid)
-                .bind(ctx.team_id)
+                .bind(team)
                 .fetch_optional(&mut *tx)
                 .await?;
         ok.ok_or_else(ApiError::not_found)?;
@@ -245,8 +262,8 @@ pub async fn create_item(
         "INSERT INTO items (team_id, saved_by, source_kind, url, url_normalized, url_hash, shared_text, note, tags, type_hint)
          VALUES ($1, $2, $3::source_kind, $4, $5, $6, $7, $8, $9, $10::item_type) RETURNING id",
     )
-    .bind(ctx.team_id)
-    .bind(&ctx.user_id)
+    .bind(team)
+    .bind(user)
     .bind(source_kind)
     .bind(&url)
     .bind(&norm)
@@ -264,7 +281,7 @@ pub async fn create_item(
             drop(tx);
             let (existing,): (Uuid,) =
                 sqlx::query_as("SELECT id FROM items WHERE team_id = $1 AND url_hash = $2")
-                    .bind(ctx.team_id)
+                    .bind(team)
                     .bind(&hash)
                     .fetch_one(&st.db)
                     .await?;
@@ -278,46 +295,45 @@ pub async fn create_item(
         )
         .bind(cid)
         .bind(id)
-        .bind(&ctx.user_id)
+        .bind(user)
         .execute(&mut *tx)
         .await?;
     }
     sqlx::query("INSERT INTO events (team_id, kind, item_id) VALUES ($1, 'item.created', $2)")
-        .bind(ctx.team_id)
+        .bind(team)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
 
-    let item = load_summary(&st.db, ctx.team_id, id).await?;
-    Ok((StatusCode::ACCEPTED, Json(ItemEnvelope { item })))
+    load_summary(st, team, id).await
 }
 
 /// ItemDetail in api/openapi.yaml.
 #[derive(Serialize)]
 pub struct ItemDetail {
     #[serde(flatten)]
-    summary: ItemSummary,
-    note: Option<String>,
-    shared_text: Option<String>,
-    author: Option<String>,
-    published_at: Option<DateTime<Utc>>,
-    duration_ms: Option<i32>,
-    card: Option<Value>,
-    error: Option<String>,
-    chunks: Vec<ChunkOut>,
-    images: Vec<Value>, // images are not produced yet
-    collections: Vec<CollectionRef>,
+    pub summary: ItemSummary,
+    pub note: Option<String>,
+    pub shared_text: Option<String>,
+    pub author: Option<String>,
+    pub published_at: Option<DateTime<Utc>>,
+    pub duration_ms: Option<i32>,
+    pub card: Option<Value>,
+    pub error: Option<String>,
+    pub chunks: Vec<ChunkOut>,
+    pub images: Vec<Value>, // images are not produced yet
+    pub collections: Vec<CollectionRef>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct ChunkOut {
-    id: i64,
-    kind: String,
-    heading: Option<String>,
-    content: String,
-    start_ms: Option<i32>,
-    end_ms: Option<i32>,
+    pub id: i64,
+    pub kind: String,
+    pub heading: Option<String>,
+    pub content: String,
+    pub start_ms: Option<i32>,
+    pub end_ms: Option<i32>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -342,45 +358,100 @@ pub async fn get_item(
     ctx: TeamCtx,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ItemEnvelope<ItemDetail>>, ApiError> {
-    let summary = load_summary(&st.db, ctx.team_id, id).await?;
-    let d: DetailRow = sqlx::query_as(
-        "SELECT note, shared_text, author, published_at, duration_ms, card, error FROM items WHERE id = $1 AND team_id = $2",
+    Ok(Json(ItemEnvelope {
+        item: load_detail(&st, ctx.team_id, id).await?,
+    }))
+}
+
+/// `POST /v1/items/{id}/retry`: put a failed item back in the worker queue with fresh attempts.
+/// Items that are not failed are left as they are (the call is safe to repeat).
+pub async fn retry_item(
+    State(st): State<AppState>,
+    ctx: TeamCtx,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<ItemEnvelope<ItemSummary>>), ApiError> {
+    sqlx::query(
+        "UPDATE items SET status = 'queued', attempts = 0, next_attempt_at = NULL, locked_at = NULL,
+                error = NULL, updated_at = now()
+          WHERE id = $1 AND team_id = $2 AND status = 'failed'",
     )
     .bind(id)
     .bind(ctx.team_id)
-    .fetch_one(&st.db)
+    .execute(&st.db)
     .await?;
-    let chunks: Vec<ChunkOut> = sqlx::query_as(
+    let item = load_summary(&st, ctx.team_id, id).await?; // 404 when not in this team
+    Ok((StatusCode::ACCEPTED, Json(ItemEnvelope { item })))
+}
+
+/// Full item with its chunks, for this team only (shared by REST and MCP `get_item`).
+pub async fn load_detail(st: &AppState, team: Uuid, id: Uuid) -> Result<ItemDetail, ApiError> {
+    // Independent queries run concurrently: each is one network round trip to Neon.
+    let detail_q = sqlx::query_as::<_, DetailRow>(
+        "SELECT note, shared_text, author, published_at, duration_ms, card, error FROM items WHERE id = $1 AND team_id = $2",
+    )
+    .bind(id)
+    .bind(team)
+    .fetch_optional(&st.db);
+    let chunks_q = sqlx::query_as::<_, ChunkOut>(
         "SELECT id, kind::text AS kind, heading, content, start_ms, end_ms FROM chunks
           WHERE item_id = $1 AND team_id = $2 ORDER BY ord",
     )
     .bind(id)
-    .bind(ctx.team_id)
-    .fetch_all(&st.db)
-    .await?;
-    let collections: Vec<CollectionRef> = sqlx::query_as(
+    .bind(team)
+    .fetch_all(&st.db);
+    let collections_q = sqlx::query_as::<_, CollectionRef>(
         "SELECT c.id, c.name FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
           WHERE ci.item_id = $1 AND c.team_id = $2 ORDER BY c.name",
     )
     .bind(id)
-    .bind(ctx.team_id)
-    .fetch_all(&st.db)
-    .await?;
-    Ok(Json(ItemEnvelope {
-        item: ItemDetail {
-            summary,
-            note: d.note,
-            shared_text: d.shared_text,
-            author: d.author,
-            published_at: d.published_at,
-            duration_ms: d.duration_ms,
-            card: d.card,
-            error: d.error,
-            chunks,
-            images: vec![],
-            collections,
-        },
-    }))
+    .bind(team)
+    .fetch_all(&st.db);
+    let images_q = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            Option<String>,
+            Option<i32>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT id, role::text, storage_key, frame_ms, ocr_text, description FROM images
+          WHERE item_id = $1 AND team_id = $2 ORDER BY frame_ms NULLS FIRST",
+    )
+    .bind(id)
+    .bind(team)
+    .fetch_all(&st.db);
+    let (summary, d, chunks, collections, image_rows) = tokio::try_join!(
+        load_summary(st, team, id),
+        async { detail_q.await.map_err(ApiError::from) },
+        async { chunks_q.await.map_err(ApiError::from) },
+        async { collections_q.await.map_err(ApiError::from) },
+        async { images_q.await.map_err(ApiError::from) },
+    )?;
+    // Only images with a stored file are listed (ItemImage.url is required in api/openapi.yaml).
+    let images = image_rows
+        .into_iter()
+        .filter_map(|(id, role, key, frame_ms, ocr_text, description)| {
+            let url = st.storage.as_ref()?.signed_get(key.as_deref()?)?;
+            Some(serde_json::json!({ "id": id, "role": role, "url": url, "frame_ms": frame_ms, "ocr_text": ocr_text, "description": description }))
+        })
+        .collect();
+    let d = d.ok_or_else(ApiError::not_found)?;
+    Ok(ItemDetail {
+        summary,
+        note: d.note,
+        shared_text: d.shared_text,
+        author: d.author,
+        published_at: d.published_at,
+        duration_ms: d.duration_ms,
+        card: d.card,
+        error: d.error,
+        chunks,
+        images,
+        collections,
+    })
 }
 
 #[derive(Deserialize)]
@@ -461,7 +532,7 @@ pub async fn list_items(
     .bind(limit + 1)
     .fetch_all(&st.db)
     .await?;
-    let mut items: Vec<ItemSummary> = rows.into_iter().map(Into::into).collect();
+    let mut items: Vec<ItemSummary> = rows.into_iter().map(|r| r.into_summary(&st)).collect();
     let next_cursor = if items.len() as i64 > limit {
         items.truncate(limit as usize);
         items

@@ -22,6 +22,9 @@ export function ItemCard({ item, snippet }: { item: ItemSummary; snippet?: strin
             <StatusBadge status={item.status} extraction={item.extraction_status} />
           </span>
         </div>
+        {item.thumbnail_url && (
+          <img src={item.thumbnail_url} alt="" loading="lazy" className="aspect-video w-full rounded-lg border border-border object-cover" />
+        )}
         <h3 className="line-clamp-2 text-sm font-semibold text-foreground">{title}</h3>
         {snippet && <p className="line-clamp-3 text-sm text-muted-foreground">{snippet}</p>}
         <div className="mt-auto flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">

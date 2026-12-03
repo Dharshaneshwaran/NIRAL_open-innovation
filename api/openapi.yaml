@@ -39,6 +39,57 @@ tags:
 
 paths:
   # ------------------------------------------------------------------ account and team
+  /v1/auth/login:
+    post:
+      tags: [account]
+      operationId: login
+      summary: Sign in with email and password (ADR 0009)
+      description: >
+        Returns a session token (`hs_...`, 30 days) to send as `Authorization: Bearer <token>`.
+        Wrong email and wrong password return the same 401. After 10 failed attempts for one
+        email within 15 minutes the API answers 429 for that email.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at, user]
+                properties:
+                  token: { type: string, description: "Session token, shown once." }
+                  expires_at: { type: string, format: date-time }
+                  user:
+                    type: object
+                    required: [user_id, email, display_name]
+                    properties:
+                      user_id: { type: string }
+                      email: { type: string }
+                      display_name: { type: string }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/auth/logout:
+    post:
+      tags: [account]
+      operationId: logout
+      summary: End the current session (revokes the bearer token)
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
   /v1/me:
     get:
       tags: [account]
@@ -824,7 +875,7 @@ components:
       type: http
       scheme: bearer
       description: >
-        Apps: Neon Auth JWT (verified via JWKS, `iss`, `aud`, `exp`; values [VERIFY V2]).
+        Apps: session token `hs_...` from POST /v1/auth/login (ADR 0009). Neon Auth JWT is not used yet (V2).
         AI tools on /mcp: personal token `hm_...`.
 
   parameters:

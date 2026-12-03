@@ -13,6 +13,19 @@ maturity [VERIFY meaning]. **Fallback:** if `rmcp` blocks progress for more than
 implement the same tools with the official Python MCP SDK as a separate process that
 calls the Rust API's REST endpoints. Tool names and outputs MUST stay identical.
 
+**Implementation status (2026-12-03):** implemented in `services/api/src/mcp.rs` with `rmcp` 3.12.1
+(features `server`, `macros`, `schemars`, `transport-streamable-http-server`), stateless JSON responses.
+All seven tools below exist (`search` is the tool name for general search). Host-header validation is
+rmcp's default (loopback only, DNS-rebinding protection); a public host must be added when D2 is decided.
+Verified end to end with the official MCP Python SDK (`mcp` 2.3.0): initialize, tools/list, every tool,
+skill returned as `trust="team-skill"`, docs as `trust="untrusted"`, missing libraries listed under
+"Nothing found for", saved text cannot close its block early, revoked/random tokens 401, foreign
+`Host` 403, calls logged in `mcp_calls`. Saved text and web metadata are wrapped or stripped of markup
+(12 section 4). Rate limit: 120 calls per token per minute (in memory). Client configs and the rule
+file are in `tools/agent-config/`. Skills can be saved as text with `type_hint: "skill"` until uploads exist.
+
+**Relevance (2026-12-03):** MCP searches keep only dense matches with cosine similarity >= 0.78 (measured on team root: relevant docs 0.86-0.91, unrelated articles about 0.77). References use meaning only (no keyword prefetch) and keep hits within half of the best fused score; docs and skills keep keyword search. Docs found for several libraries are shown once. Tune with V28.
+
 ## 2. Authentication
 
 - Each member creates a personal token in the web app (`POST /v1/tokens`), e.g. named

@@ -1,0 +1,285 @@
+"""Reels and videos (docs/05-ingestion.md sections 4.4, 4.5).
+
+Download with yt-dlp, read subtitles or transcribe with faster-whisper, sample frames with PyAV
+(which bundles its own FFmpeg libraries, so no system ffmpeg is needed), OCR the frames with
+RapidOCR. Everything runs on CPU.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+log = logging.getLogger("hypermind.media")
+
+MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 05 section 7
+MAX_REEL_SECONDS = 10 * 60
+MAX_TRANSCRIBE_SECONDS = 20 * 60
+REEL_WINDOW_S, VIDEO_WINDOW_S, OVERLAP_S = 30, 60, 5  # 05 section 5
+# Whisper's own defaults for "this segment is not speech" (no_speech_threshold, log_prob_threshold).
+NO_SPEECH_PROB, MIN_AVG_LOGPROB = 0.6, -1.0
+
+
+class MediaError(Exception):
+    """Download or read failed. `user_message` is shown in the app; `retryable` drives retries."""
+
+    def __init__(self, user_message: str, retryable: bool = False):
+        super().__init__(user_message)
+        self.user_message = user_message
+        self.retryable = retryable
+
+
+@dataclass
+class Cue:
+    start_ms: int
+    end_ms: int
+    text: str
+
+
+@dataclass
+class Frame:
+    frame_ms: int
+    path: Path
+    width: int
+    height: int
+    ocr_text: str = ""
+
+
+@dataclass
+class Media:
+    title: str | None
+    uploader: str | None
+    description: str | None
+    duration_s: float | None
+    upload_date: str | None  # YYYYMMDD from yt-dlp
+    cues: list[Cue] = field(default_factory=list)
+    transcript_source: str | None = None  # "subtitles" | "whisper" | None
+    frames: list[Frame] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # user-safe remarks for partial results
+
+
+class _YdlLog:
+    """Routes yt-dlp messages to our logger; the user sees only MediaError.user_message."""
+
+    def debug(self, msg: str) -> None:
+        log.debug(msg)
+
+    def info(self, msg: str) -> None:
+        log.debug(msg)
+
+    def warning(self, msg: str) -> None:
+        log.info("yt-dlp: %s", msg[:300])
+
+    def error(self, msg: str) -> None:
+        log.info("yt-dlp: %s", msg[:300])
+
+
+def _ydl_opts(workdir: Path) -> dict:
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "logger": _YdlLog(),
+        "noplaylist": True,
+        "socket_timeout": 20,
+        "outtmpl": str(workdir / "media.%(ext)s"),
+        # One file with audio and video, so nothing has to be merged (no ffmpeg needed).
+        "format": "best[ext=mp4][height<=720]/best[height<=720]/best",
+        "max_filesize": MAX_DOWNLOAD_BYTES,
+        # yt-dlp needs a JavaScript runtime for full YouTube support (yt-dlp README, 2026.11.23).
+        "js_runtimes": {os.environ.get("YTDLP_JS_RUNTIME", "node"): {}},
+    }
+    cookies = os.environ.get("INSTAGRAM_COOKIES_FILE")
+    if cookies and Path(cookies).is_file():
+        opts["cookiefile"] = cookies
+    return opts
+
+
+def _login_needed(msg: str) -> bool:
+    return any(s in msg.lower() for s in ("login", "cookies", "empty media response", "not granting access", "private"))
+
+
+def _extract(url: str, opts: dict, download: bool) -> dict:
+    import yt_dlp
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            return y.extract_info(url, download=download)
+    except yt_dlp.utils.DownloadError as e:
+        msg = str(e)
+        if "instagram" in url and _login_needed(msg):
+            raise MediaError("Instagram needs a login to read this reel — saved the link and caption only") from e
+        if _login_needed(msg):
+            raise MediaError("This video needs a login to read — saved the link only") from e
+        if "429" in msg or "timed out" in msg.lower():
+            raise MediaError("The video site is rate limiting us; will retry", retryable=True) from e
+        if "File is larger than max-filesize" in msg:
+            raise MediaError("Video is larger than 200 MB — saved the link only") from e
+        raise MediaError("Video could not be read") from e
+
+
+def parse_vtt(text: str) -> list[Cue]:
+    """WebVTT to cues. Auto-captions repeat each line while it scrolls; repeats are dropped."""
+    cues: list[Cue] = []
+    ts = re.compile(r"(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})\s+-->\s+(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})")
+
+    def ms(h, m, s, f):
+        return ((int(h or 0) * 60 + int(m)) * 60 + int(s)) * 1000 + int(f)
+
+    seen_last = ""
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        lines = block.strip().split("\n")
+        idx = next((i for i, ln in enumerate(lines) if ts.search(ln)), None)
+        if idx is None:
+            continue
+        m = ts.search(lines[idx])
+        body = " ".join(re.sub(r"<[^>]+>", "", ln).strip() for ln in lines[idx + 1 :]).strip()
+        for line in [p for p in re.split(r"(?<=\S)\s{2,}", body) if p]:
+            if line and line != seen_last:
+                cues.append(Cue(ms(*m.group(1, 2, 3, 4)), ms(*m.group(5, 6, 7, 8)), line))
+                seen_last = line
+    return cues
+
+
+def windows(cues: list[Cue], window_s: int, overlap_s: int = OVERLAP_S) -> list[Cue]:
+    """Group cues into windows of window_s seconds; each window starts overlap_s before the
+    previous one ends (05 section 5). Empty windows (pauses) are skipped."""
+    if not cues:
+        return []
+    step = (window_s - overlap_s) * 1000
+    out: list[Cue] = []
+    start, last = cues[0].start_ms, cues[-1].end_ms
+    while start < last:
+        stop = start + window_s * 1000
+        group = [c for c in cues if c.start_ms < stop and c.end_ms > start]
+        text = " ".join(c.text for c in group)
+        if group and (not out or text != out[-1].text):
+            out.append(Cue(group[0].start_ms, group[-1].end_ms, text))
+        start += step
+    return out
+
+_whisper = None
+
+
+def _whisper_model():
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+
+        size = os.environ.get("WHISPER_MODEL", "small")  # D8: measured on the setup PC, see ADR 0008
+        _whisper = WhisperModel(size, device="cpu", compute_type="int8", download_root=os.environ.get("WHISPER_CACHE"))
+    return _whisper
+
+
+def transcribe(path: Path) -> list[Cue]:
+    segments, _info = _whisper_model().transcribe(str(path), beam_size=5, vad_filter=True)
+    cues = []
+    for s in segments:
+        if s.no_speech_prob > NO_SPEECH_PROB and s.avg_logprob < MIN_AVG_LOGPROB:
+            continue  # music or silence (05 section 4.4)
+        text = s.text.strip()
+        if text:
+            cues.append(Cue(int(s.start * 1000), int(s.end * 1000), text))
+    return cues
+
+
+def sample_frames(path: Path, duration_s: float | None, workdir: Path) -> list[Frame]:
+    """Frames at 1 s, 25 %, 50 % and 75 % of the duration (05 section 4.4), decoded with PyAV."""
+    import av
+
+    times = [1.0]
+    if duration_s and duration_s > 4:
+        times += [duration_s * f for f in (0.25, 0.5, 0.75)]
+    times = sorted({round(t, 1) for t in times if not duration_s or t < duration_s})[:5]
+    frames: list[Frame] = []
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        for t in times:
+            container.seek(int(t / stream.time_base), stream=stream, any_frame=False, backward=True)
+            for frame in container.decode(stream):
+                if frame.time is not None and frame.time + 0.05 >= t:
+                    img = frame.to_image()
+                    p = workdir / f"frame_{int(t * 1000)}.jpg"
+                    img.save(p, quality=85)
+                    frames.append(Frame(int(t * 1000), p, img.width, img.height))
+                    break
+    return frames
+
+
+_ocr = None
+
+
+def ocr(path: Path) -> str:
+    global _ocr
+    if _ocr is None:
+        from rapidocr import RapidOCR  # D7: RapidOCR (pip only, ONNX); Tesseract needs a system install
+
+        _ocr = RapidOCR()
+    res = _ocr(str(path))
+    return " ".join(t.strip() for t in (res.txts or []) if t and t.strip())
+
+
+def fetch_media(url: str, item_type: str) -> tuple[Media, Path]:
+    """Returns the media and its temp folder. The caller must delete the folder (`cleanup`)."""
+    workdir = Path(tempfile.mkdtemp(prefix="hm-media-"))
+    try:
+        opts = _ydl_opts(workdir)
+        info = _extract(url, {**opts, "skip_download": True}, download=False)
+        duration = info.get("duration")
+        media = Media(info.get("title"), info.get("uploader") or info.get("channel"), info.get("description"),
+                      duration, info.get("upload_date"))
+        is_video = item_type == "video"
+
+        if is_video:
+            # Subtitles first (05 section 4.5): ask for one language only, to avoid 429s.
+            lang = _pick_sub_lang(info)
+            if lang:
+                _extract(url, {**opts, "skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
+                               "subtitleslangs": [lang], "subtitlesformat": "vtt"}, download=True)
+                vtt = next(workdir.glob("*.vtt"), None)
+                if vtt:
+                    media.cues = parse_vtt(vtt.read_text("utf-8", errors="replace"))
+                    media.transcript_source = "subtitles"
+            if not media.cues and duration and duration > MAX_TRANSCRIBE_SECONDS:
+                media.notes.append("Video is longer than 20 minutes and has no subtitles — saved title and description only")
+                return media, workdir
+        elif duration and duration > MAX_REEL_SECONDS:
+            media.notes.append("Reel is longer than 10 minutes — saved title and caption only")
+            return media, workdir
+
+        need_file = not media.cues or not is_video  # reels: always frames + Whisper
+        if need_file:
+            _extract(url, opts, download=True)
+            video = next((p for p in workdir.iterdir() if p.name.startswith("media.") and p.suffix != ".vtt"), None)
+            if video is None:
+                raise MediaError("Video could not be downloaded", retryable=True)
+            if not media.cues:
+                media.cues = transcribe(video)
+                media.transcript_source = "whisper" if media.cues else None
+            if not is_video:
+                media.frames = sample_frames(video, duration, workdir)
+                for f in media.frames:
+                    f.ocr_text = ocr(f.path)
+        return media, workdir
+    except Exception:
+        cleanup(workdir)
+        raise
+
+
+def _pick_sub_lang(info: dict) -> str | None:
+    subs = info.get("subtitles") or {}
+    auto = info.get("automatic_captions") or {}
+    lang = (info.get("language") or "en").split("-")[0]
+    for pool in (subs, auto):
+        for key in (lang, f"{lang}-orig", "en", "en-orig"):
+            if key in pool:
+                return key
+    return next(iter(subs), None)
+
+
+def cleanup(workdir: Path) -> None:
+    shutil.rmtree(workdir, ignore_errors=True)

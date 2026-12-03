@@ -38,6 +38,9 @@ const ITEM_TYPES: &[&str] = &[
     "unknown",
 ];
 const RRF_K: f64 = 60.0;
+/// SigLIP text-to-frame cosine, measured on team root 2026-12-03: frames that match the query
+/// scored 0.09-0.12, unrelated frames 0.02-0.07. Without a floor every query returned reel frames.
+const MIN_IMAGE_SIMILARITY: f32 = 0.08;
 const PREFETCH: u64 = 50;
 const MAX_Q: usize = 500;
 
@@ -53,19 +56,19 @@ pub struct SearchParams {
 
 #[derive(Serialize)]
 pub struct Match {
-    kind: String,
-    snippet: String,
-    chunk_id: Option<i64>,
-    image_id: Option<Uuid>,
-    start_ms: Option<i64>,
+    pub kind: String,
+    pub snippet: String,
+    pub chunk_id: Option<i64>,
+    pub image_id: Option<Uuid>,
+    pub start_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
 pub struct SearchResult {
-    item: ItemSummary,
-    score: f64,
+    pub item: ItemSummary,
+    pub score: f64,
     #[serde(rename = "match")]
-    matched: Match,
+    pub matched: Match,
 }
 
 #[derive(Serialize)]
@@ -214,7 +217,48 @@ pub async fn search(
         ),
         None => None,
     };
-    let filter = team_filter(ctx.team_id, &types, p.saved_by.as_deref(), since);
+    let results = search_core(
+        &st,
+        ctx.team_id,
+        &SearchQuery {
+            q: q.to_string(),
+            text: use_text,
+            image: use_image,
+            types,
+            saved_by: p.saved_by,
+            since,
+            limit,
+            min_similarity: None,
+            keyword: true,
+        },
+    )
+    .await?;
+    Ok(Json(SearchResponse { results }))
+}
+
+/// Parameters of one search after validation (shared by REST and MCP).
+pub struct SearchQuery {
+    pub q: String,
+    pub text: bool,
+    pub image: bool,
+    pub types: Vec<String>,
+    pub saved_by: Option<String>,
+    pub since: Option<i64>,
+    pub limit: u64,
+    /// Minimum cosine similarity for the dense (meaning) prefetch. None = no minimum.
+    pub min_similarity: Option<f32>,
+    /// Also run the BM25 keyword prefetch (true for normal search).
+    pub keyword: bool,
+}
+
+/// Hybrid search for one team: Qdrant (always team-filtered), then Neon by id and team.
+pub async fn search_core(
+    st: &AppState,
+    team: Uuid,
+    sq: &SearchQuery,
+) -> Result<Vec<SearchResult>, ApiError> {
+    let filter = team_filter(team, &sq.types, sq.saved_by.as_deref(), sq.since);
+    let (q, use_text, use_image, limit) = (sq.q.as_str(), sq.text, sq.image, sq.limit);
 
     let t0 = std::time::Instant::now();
     let vectors = st
@@ -232,29 +276,37 @@ pub async fn search(
         let res = st
             .qdrant
             .query(
-                QueryPointsBuilder::new(CHUNKS)
-                    .add_prefetch(
-                        PrefetchQueryBuilder::default()
-                            .query(v)
-                            .using("text")
-                            .filter(filter.clone())
-                            .limit(PREFETCH),
-                    )
-                    .add_prefetch(
-                        PrefetchQueryBuilder::default()
-                            .query(QQuery::new_text(q))
-                            .using("text")
-                            .filter(filter.clone())
-                            .limit(PREFETCH),
-                    )
-                    .query(Fusion::Rrf)
-                    .filter(filter.clone())
-                    .limit(100)
-                    .with_payload(PayloadIncludeSelector::from(vec![
-                        "item_id".to_string(),
-                        "kind".to_string(),
-                        "start_ms".to_string(),
-                    ])),
+                {
+                    let dense = PrefetchQueryBuilder::default()
+                        .query(v)
+                        .using("text")
+                        .filter(filter.clone())
+                        .limit(PREFETCH);
+                    let dense = match sq.min_similarity {
+                        Some(m) => dense.score_threshold(m),
+                        None => dense,
+                    };
+                    let b = QueryPointsBuilder::new(CHUNKS).add_prefetch(dense);
+                    if sq.keyword {
+                        b.add_prefetch(
+                            PrefetchQueryBuilder::default()
+                                .query(QQuery::new_text(q))
+                                .using("text")
+                                .filter(filter.clone())
+                                .limit(PREFETCH),
+                        )
+                    } else {
+                        b
+                    }
+                }
+                .query(Fusion::Rrf)
+                .filter(filter.clone())
+                .limit(100)
+                .with_payload(PayloadIncludeSelector::from(vec![
+                    "item_id".to_string(),
+                    "kind".to_string(),
+                    "start_ms".to_string(),
+                ])),
             )
             .await
             .map_err(ApiError::internal)?;
@@ -271,6 +323,7 @@ pub async fn search(
                     .query(v)
                     .using("image")
                     .filter(filter.clone())
+                    .score_threshold(MIN_IMAGE_SIMILARITY)
                     .limit(PREFETCH)
                     .with_payload(PayloadIncludeSelector::from(vec![
                         "item_id".to_string(),
@@ -289,7 +342,7 @@ pub async fn search(
         .filter(|l| !l.is_empty())
         .collect();
     if lists.is_empty() {
-        return Ok(Json(SearchResponse { results: vec![] }));
+        return Ok(vec![]);
     }
     let ranked: Vec<(Hit, f64)> = if lists.len() == 1 {
         lists.pop().unwrap()
@@ -306,7 +359,7 @@ pub async fn search(
         sqlx::query_as::<_, (i64, String)>(
             "SELECT id, left(content, 300) FROM chunks WHERE team_id = $1 AND id = ANY($2)",
         )
-        .bind(ctx.team_id)
+        .bind(team)
         .bind(&chunk_ids)
         .fetch_all(&st.db)
         .await
@@ -319,18 +372,15 @@ pub async fn search(
         sqlx::query_as::<_, (Uuid, Option<String>, Option<String>)>(
             "SELECT id, ocr_text, description FROM images WHERE team_id = $1 AND id = ANY($2)",
         )
-        .bind(ctx.team_id)
+        .bind(team)
         .bind(&image_ids)
         .fetch_all(&st.db)
         .await
         .map_err(ApiError::from)
     };
     // Load from Neon, again filtered by team (a Qdrant mistake cannot leak another team's rows).
-    let (summaries, snippets, images) = tokio::try_join!(
-        load_summaries(&st.db, ctx.team_id, &ids),
-        snippets_q,
-        images_q
-    )?;
+    let (summaries, snippets, images) =
+        tokio::try_join!(load_summaries(st, team, &ids), snippets_q, images_q)?;
     tracing::debug!(
         embed_ms = t_embed.as_millis() as u64,
         qdrant_ms = t_qdrant.as_millis() as u64,
@@ -349,9 +399,9 @@ pub async fn search(
             )
         })
         .collect();
-    let results = ranked
+    let results: Vec<SearchResult> = ranked
         .into_iter()
-        .filter_map(|(hit, score)| {
+        .filter_map(|(hit, score)| -> Option<SearchResult> {
             let item = summaries.remove(&hit.item_id)?; // skip if the item was deleted meanwhile
             let snippet = match (hit.chunk_id, hit.image_id) {
                 (Some(c), _) => snippets.get(&c).cloned().unwrap_or_default(),
@@ -371,7 +421,7 @@ pub async fn search(
             })
         })
         .collect();
-    Ok(Json(SearchResponse { results }))
+    Ok(results)
 }
 
 #[cfg(test)]

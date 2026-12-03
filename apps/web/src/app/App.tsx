@@ -2,17 +2,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
-import { ApiError, session } from '@/api/client'
+import { ApiError, api, session } from '@/api/client'
 import { useMe } from '@/api/hooks'
 import { Button } from '@/components/ui/button'
 import { ErrorNotice } from './components/common'
 import { Shell } from './components/Shell'
 import { ItemPage } from './pages/ItemPage'
 import { LibraryPage } from './pages/LibraryPage'
+import { MapPage } from './pages/MapPage'
 import { SavePage } from './pages/SavePage'
 import { SearchPage } from './pages/SearchPage'
 import { SignInPage } from './pages/SignInPage'
 import { TeamSetupPage } from './pages/TeamSetupPage'
+import { TokensPage } from './pages/TokensPage'
 import { SessionContext, type AppSession } from './session'
 
 function NotFoundPage() {
@@ -32,6 +34,8 @@ function Gate() {
   const me = useMe(signedIn)
 
   const signOut = () => {
+    // End the server session too; ignore failures (the local token is cleared either way).
+    void api<void>('/v1/auth/logout', { method: 'POST', team: false }).catch(() => {})
     session.clear()
     setSignedIn(false)
     setTeamId(null)
@@ -71,8 +75,9 @@ function Gate() {
         <Route element={<Shell />}>
           <Route index element={<LibraryPage />} />
           <Route path="save" element={<SavePage />} />
-          <Route path="search" element={<SearchPage />} />
+          <Route path="search" element={<SearchPage />} />`n          <Route path="map" element={<MapPage />} />
           <Route path="items/:id" element={<ItemPage />} />
+          <Route path="settings/tokens" element={<TokensPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

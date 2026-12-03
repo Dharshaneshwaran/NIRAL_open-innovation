@@ -1,17 +1,16 @@
 import { Brain, Loader2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { api, errorMessage, session } from '@/api/client'
-import type { Me } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 
-/**
- * Development sign-in: paste HYPERMIND_DEV_TOKEN from .env. Replaced by Neon Auth when V2 is
- * done (docs/architecture/12-security.md section 1). The token is kept in sessionStorage only.
- */
+type LoginResponse = { token: string; expires_at: string }
+
+/** Email/password sign-in (ADR 0009). The session token is kept in sessionStorage only. */
 export function SignInPage({ onSignedIn }: { onSignedIn: () => void }) {
-  const [token, setToken] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -19,13 +18,17 @@ export function SignInPage({ onSignedIn }: { onSignedIn: () => void }) {
     e.preventDefault()
     setBusy(true)
     setError(null)
-    session.setToken(token.trim())
     try {
-      await api<Me>('/v1/me', { team: false })
+      const r = await api<LoginResponse>('/v1/auth/login', {
+        method: 'POST',
+        team: false,
+        body: JSON.stringify({ email: email.trim(), password }),
+      })
+      session.setToken(r.token)
       onSignedIn()
     } catch (err) {
       session.clear()
-      setError(errorMessage(err))
+      setError(errorMessage(err) === 'Your session is not valid. Sign in again.' ? 'Wrong email or password.' : errorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -40,14 +43,15 @@ export function SignInPage({ onSignedIn }: { onSignedIn: () => void }) {
           </span>
           <div className="space-y-1.5">
             <CardTitle>Sign in to HyperMind</CardTitle>
-            <CardDescription>Development sign-in. Paste the token from your .env (HYPERMIND_DEV_TOKEN).</CardDescription>
+            <CardDescription>Use your team account.</CardDescription>
           </div>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="space-y-3">
-            <Input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="Development token" aria-label="Development token" autoComplete="off" autoFocus />
+            <Input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" aria-label="Email" autoComplete="email" autoFocus required />
+            <Input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Password" aria-label="Password" autoComplete="current-password" required />
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="w-full" disabled={busy || token.trim().length < 32}>
+            <Button type="submit" className="w-full" disabled={busy || !email.trim() || !password}>
               {busy && <Loader2 className="animate-spin" />} Sign in
             </Button>
           </form>

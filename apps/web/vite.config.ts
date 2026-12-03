@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => {
   const api = `http://${process.env.HYPERMIND_API_ADDR ?? env.HYPERMIND_API_ADDR ?? '127.0.0.1:8080'}`
   return {
     plugins: [react(), tailwindcss()],
+    // Shown on the MCP tokens page; the MCP endpoint is served by the API, not by Vite.
+    define: { 'import.meta.env.VITE_MCP_URL': JSON.stringify(process.env.HYPERMIND_MCP_URL ?? env.HYPERMIND_MCP_URL ?? `${api}/mcp`) },
     resolve: { alias: { '@': path.resolve(root, 'src') } },
     server: {
       host: '127.0.0.1',
