@@ -272,7 +272,15 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                                         if (latest.any { it.status == "queued" || it.status == "processing" }) {
                                             MainThread.postDelayed(poll, 3_000)
                                         }
-                                    }.onFailure { error = it.message ?: "Could not load the team library." }
+                                    }.onFailure { failure ->
+                                        error = failure.message ?: "Could not load the team library."
+                                        val shouldRetry = failure !is ApiException ||
+                                            failure.statusCode == 0 ||
+                                            failure.statusCode == 408 ||
+                                            failure.statusCode == 429 ||
+                                            failure.statusCode >= 500
+                                        if (shouldRetry) MainThread.postDelayed(poll, 5_000)
+                                    }
                                 }
                             }
                         }
