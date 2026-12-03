@@ -26,6 +26,28 @@ data class SavedItem(
     val createdAt: String,
 )
 
+data class MapCluster(
+    val id: String,
+    val label: String,
+    val keywords: List<String>,
+    val size: Int,
+)
+
+data class MapPoint(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val clusterId: String?,
+    val type: String,
+    val title: String?,
+)
+
+data class TeamMap(
+    val clusters: List<MapCluster>,
+    val points: List<MapPoint>,
+    val pendingCount: Int,
+)
+
 data class SaveInput(
     val url: String? = null,
     val text: String? = null,
@@ -80,6 +102,41 @@ class ApiClient(baseUrl: String, private val token: String) {
                 createdAt = item.optString("created_at"),
             ).takeIf { it.id.isNotBlank() }
         }
+    }
+
+    fun getTeamMap(teamId: String): TeamMap {
+        val body = try {
+            request("GET", "/v1/map", teamId = teamId)
+        } catch (error: ApiException) {
+            if (error.statusCode == 404) {
+                throw ApiException(404, "The backend does not provide the team map endpoint yet.")
+            }
+            throw error
+        }
+        val clustersJson = body.optJSONArray("clusters") ?: JSONArray()
+        val clusters = (0 until clustersJson.length()).mapNotNull { index ->
+            val cluster = clustersJson.optJSONObject(index) ?: return@mapNotNull null
+            val keywordsJson = cluster.optJSONArray("keywords") ?: JSONArray()
+            MapCluster(
+                id = cluster.optString("id"),
+                label = cluster.optString("label", "Related items"),
+                keywords = (0 until keywordsJson.length()).mapNotNull { keywordsJson.optString(it).takeIf(String::isNotBlank) },
+                size = cluster.optInt("size"),
+            ).takeIf { it.id.isNotBlank() }
+        }
+        val pointsJson = body.optJSONArray("points") ?: JSONArray()
+        val points = (0 until pointsJson.length()).mapNotNull { index ->
+            val point = pointsJson.optJSONObject(index) ?: return@mapNotNull null
+            MapPoint(
+                id = point.optString("id"),
+                x = point.optDouble("x").toFloat(),
+                y = point.optDouble("y").toFloat(),
+                clusterId = point.optionalString("cluster_id"),
+                type = point.optString("type", "unknown"),
+                title = point.optionalString("title"),
+            ).takeIf { it.id.isNotBlank() }
+        }
+        return TeamMap(clusters, points, body.optInt("pending_count"))
     }
 
     fun createItem(teamId: String, input: SaveInput): SavedItem {

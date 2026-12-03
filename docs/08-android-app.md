@@ -1,4 +1,4 @@
-# 08 — Android App (Kotlin + Jetpack Compose)
+# 08 â€” Android App (Kotlin + Jetpack Compose)
 
 Built with Bazel (`rules_android`, `rules_kotlin`). rules_kotlin ships a Jetpack Compose
 example and supports `bazel mobile-install` [VERIFY against the pinned versions]. The
@@ -46,8 +46,11 @@ Images and files are not registered as share targets until the backend upload fl
 
 ## 3. Screens
 
-Same as iOS (07-ios-app.md §3): Sign in, Team, Library, Filters, Item detail, Search,
-Save, Collections, Map (only if time — Compose `Canvas`).
+Sign in, Team, Library, Search, Item detail, Save, Collections, and a simplified team
+memory map. The map reads `GET /v1/map` and draws its 2D vector projection in Compose Canvas;
+tap a point to inspect its saved item. It shows a clear unavailable state when the backend
+does not expose map coordinates yet. The supplied 3D illustration is a conceptual vector
+space; the API contract returns 2D layout coordinates.
 
 ## 4. Development backend connection
 
@@ -72,9 +75,9 @@ For local development the debug manifest permits cleartext HTTP so the app can r
 ## 6. Definition of done (hackathon)
 
 - [ ] Sign in, join team.
-- [ ] Share from Instagram, X, Chrome, Reddit apps → item appears.
-- [ ] Share screenshot(s) → `ui_reference` item(s).
-- [ ] Share `.md` file → `skill` item.
+- [ ] Share from Instagram, X, Chrome, Reddit apps â†’ item appears.
+- [ ] Share screenshot(s) â†’ `ui_reference` item(s).
+- [ ] Share `.md` file â†’ `skill` item.
 - [ ] Library live-updates.
 - [ ] Search works.
 - [ ] Item detail shows transcript, card, and status.

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -120,6 +121,11 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var loadingItems by remember { mutableStateOf(false) }
+    var teamMap by remember { mutableStateOf<TeamMap?>(null) }
+    var loadingMap by remember { mutableStateOf(false) }
+    var mapError by remember { mutableStateOf<String?>(null) }
+    var mapRefreshKey by remember { mutableStateOf(0) }
+    var selectedMapPoint by remember { mutableStateOf<MapPoint?>(null) }
     var refreshKey by remember { mutableStateOf(0) }
     var selectedTab by remember(incomingShare) { mutableStateOf(if (incomingShare != null) "Save" else "Library") }
     val libraryItems = remember { mutableStateListOf<SavedItem>() }
@@ -164,12 +170,39 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
         onDispose { workInfoLiveData.removeObserver(observer) }
     }
 
+    DisposableEffect(client, activeTeam?.id, selectedTab, mapRefreshKey) {
+        val mapClient = client
+        val teamId = activeTeam?.id
+        if (selectedTab != "Map" || mapClient == null || teamId == null) {
+            return@DisposableEffect onDispose { }
+        }
+        var active = true
+        loadingMap = true
+        mapError = null
+        Worker.execute {
+            val result = runCatching { mapClient.getTeamMap(teamId) }
+            MainThread.post {
+                if (!active) return@post
+                loadingMap = false
+                result.onSuccess { data ->
+                    teamMap = data
+                    selectedMapPoint = null
+                }.onFailure { failure ->
+                    mapError = failure.message ?: "Could not load the team memory map."
+                }
+            }
+        }
+        onDispose { active = false }
+    }
+
     fun signOut() {
         client = null
         user = null
         activeTeam = null
         token = ""
         libraryItems.clear()
+        teamMap = null
+        selectedMapPoint = null
         error = null
         notice = null
         selectedTab = "Library"
@@ -236,6 +269,8 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                     onTeamChange = {
                         if (it.id != activeTeam?.id) {
                             activeTeam = it
+                            teamMap = null
+                            selectedMapPoint = null
                             error = null
                             notice = null
                         }
@@ -268,6 +303,12 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                             }
                         }
                     },
+                    teamMap = teamMap,
+                    loadingMap = loadingMap,
+                    mapError = mapError,
+                    selectedMapPoint = selectedMapPoint,
+                    onMapRefresh = { mapRefreshKey++ },
+                    onMapPointSelected = { selectedMapPoint = it },
                 )
 
                 DisposableEffect(signedInClient, team?.id, refreshKey) {
@@ -388,6 +429,12 @@ private fun LibraryAndSaveScreen(
     onRefresh: () -> Unit,
     incomingShare: SharedContent?,
     onSave: (SaveInput) -> Unit,
+    teamMap: TeamMap?,
+    loadingMap: Boolean,
+    mapError: String?,
+    selectedMapPoint: MapPoint?,
+    onMapRefresh: () -> Unit,
+    onMapPointSelected: (MapPoint?) -> Unit,
 ) {
     Scaffold(containerColor = Canvas) { contentPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp)) {
@@ -399,7 +446,12 @@ private fun LibraryAndSaveScreen(
             ) {
                 Column {
                     Text("HYPERMIND", style = MaterialTheme.typography.labelMedium, color = Green, fontWeight = FontWeight.Bold)
-                    Text("Team library", style = MaterialTheme.typography.headlineMedium, color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (selectedTab == "Map") "Team memory map" else "Team library",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Ink,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 TextButton(onClick = onSignOut) { Text("Sign out") }
             }
@@ -407,11 +459,16 @@ private fun LibraryAndSaveScreen(
             Spacer(Modifier.height(8.dp))
             TeamPicker(teams = teams, activeTeam = activeTeam, onTeamChange = onTeamChange)
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (selectedTab == "Library") Button(onClick = { onTabChange("Library") }) { Text("Library") }
                 else OutlinedButton(onClick = { onTabChange("Library") }) { Text("Library") }
-                if (selectedTab == "Save") Button(onClick = { onTabChange("Save") }) { Text("Save a link or note") }
-                else OutlinedButton(onClick = { onTabChange("Save") }) { Text("Save a link or note") }
+                if (selectedTab == "Save") Button(onClick = { onTabChange("Save") }) { Text("Save") }
+                else OutlinedButton(onClick = { onTabChange("Save") }) { Text("Save") }
+                if (selectedTab == "Map") Button(onClick = { onTabChange("Map") }) { Text("Map") }
+                else OutlinedButton(onClick = { onTabChange("Map") }) { Text("Map") }
             }
             Spacer(Modifier.height(12.dp))
             if (error != null) {
@@ -422,7 +479,16 @@ private fun LibraryAndSaveScreen(
                 Text(notice, color = Green, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
             }
-            if (selectedTab == "Save") {
+            if (selectedTab == "Map") {
+                TeamMapScreen(
+                    data = teamMap,
+                    loading = loadingMap,
+                    error = mapError,
+                    selectedPoint = selectedMapPoint,
+                    onRefresh = onMapRefresh,
+                    onSelectPoint = onMapPointSelected,
+                )
+            } else if (selectedTab == "Save") {
                 if (activeTeam == null) {
                     Text("Select or join a team before saving items.", color = Muted)
                 } else {
