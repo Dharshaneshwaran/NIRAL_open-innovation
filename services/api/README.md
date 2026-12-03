@@ -1,3 +1,12 @@
 # services/api
 
-Rust API: Axum REST, SSE and the MCP server (role C). Reads Neon with sqlx and Qdrant with a read-only key. Specs: [docs/architecture/04-api-spec.md](../../docs/architecture/04-api-spec.md), [docs/06-mcp-and-agents.md](../../docs/06-mcp-and-agents.md). Contract: [api/openapi.yaml](../../api/openapi.yaml). Needs Cargo.toml and Cargo.lock before the crate block in MODULE.bazel is enabled.
+Rust API: Axum REST, SSE and the MCP server (role C). Reads Neon with sqlx and Qdrant with a read-only key. Specs: [04-api-spec.md](../../docs/architecture/04-api-spec.md), [06-mcp-and-agents.md](../../docs/06-mcp-and-agents.md). Contract: [api/openapi.yaml](../../api/openapi.yaml).
+
+Skeleton: `GET /healthz` returns `ok`. Crates (crates.io, 2026-12-03): axum 0.8.9, tokio 1.54.1, tracing 0.1.44, tracing-subscriber 0.3.23.
+
+```sh
+cargo test
+cargo run            # listens on 127.0.0.1:8080, override with HYPERMIND_API_ADDR
+```
+
+Not yet compiled: on the setup PC, Windows Application Control blocks cargo build scripts (os error 4551). Build on macOS/Linux or after an exception is granted.

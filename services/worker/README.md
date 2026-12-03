@@ -1,3 +1,12 @@
 # services/worker
 
-Python worker: job loop, extractors, embeddings (ADR 0008), writes to Neon and Qdrant (ADR 0007), map job and the internal embed server (role D). Spec: [docs/05-ingestion.md](../../docs/05-ingestion.md). Needs pyproject.toml, uv.lock and equirements.lock before the pip block in MODULE.bazel is enabled. Python version is decision D17.
+Python worker: job loop, extractors, embeddings (ADR 0008), writes to Neon and Qdrant (ADR 0007), map job and the internal embed server (role D). Spec: [05-ingestion.md](../../docs/05-ingestion.md).
+
+Skeleton: `GET /healthz` returns the configured model ids. Pinned (PyPI, 2026-12-03): fastapi 0.165.0, uvicorn 0.55.0, fastembed 0.9.1, qdrant-client 1.20.0. Python `>=3.11,<3.15` because onnxruntime 1.32.0 ships wheels for 3.11-3.14 only.
+
+```sh
+uv sync
+uv run pytest
+uv run hypermind-worker     # 127.0.0.1:8081
+uv export --format requirements-txt --no-dev --no-emit-project -o requirements.lock   # after any dependency change
+```

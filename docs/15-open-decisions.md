@@ -11,7 +11,7 @@ result and the date when resolved.
 | D2 | Demo hosting for Rust API + worker | A cloud host (e.g. Railway, Render, Fly.io) or a laptop + tunnel (e.g. Cloudflare Tunnel) | Hour 3 | C | |
 | D3 | Instagram account whose cookies the worker uses | A team member's account / a dedicated test account / skip Instagram downloads | Hour 0 | Team | |
 | D4 | Apple developer account type for iOS signing (App Groups, device install) | Free personal team / paid program | Hour 0 | A | |
-| D5 | iOS minimum version; Android min/target SDK | — | Hour 1 | A, B | |
+| D5 | iOS minimum version; Android min/target SDK | — | Hour 1 | A, B | Android provisional 2026-12-03: compile/target 37 (AGP 9.5 max), minSdk 26 (placeholder, not researched). iOS open. |
 | D6 | Android HTTP stack | OkHttp + kotlinx.serialization / Retrofit | Hour 1 | B | |
 | D7 | OCR engine | RapidOCR / Tesseract (test both on 10 screenshots) | Hour 3 | D | |
 | D8 | Whisper model size | `tiny` / `base` / `small` (measure speed vs quality on demo host) | Hour 3 | D | |
@@ -23,10 +23,10 @@ result and the date when resolved.
 | D14 | Signed URL expiry | default 15 min | Hour 3 | C | |
 | D15 | GitHub token for repo extraction | yes / no (low unauthenticated limits) | Hour 3 | D | |
 | D16 | Row-level security in Postgres as extra protection | yes / no | Hour 3 | C | |
-| D17 | Python version and worker host platform | — | Hour 0 | D | |
+| D17 | Python version and worker host platform | — | Hour 0 | D | Python `>=3.11,<3.15` (onnxruntime 1.32.0 wheels: cp311-cp314). Setup PC uses 3.11.9; uv-managed 3.14 was blocked by Windows Application Control. Host platform open. |
 | D18 | Team member names → roles A–D | — | Hour 0 | Team | |
 | D19 | Hackathon rules on scraping third-party platforms | Read the rules | Hour 0 | Team | |
-| D20 | How Bazel reads npm packages when the team uses bun | (a) `bun install --yarn` writes `yarn.lock` and `npm_translate_lock(yarn_lock=...)` reads it (untested); (b) add `pnpm-lock.yaml` only for Bazel, bun for everything else; (c) bun only for local dev, pnpm for the web app. `aspect_rules_js` 3.6.1 has no `bun.lock` support | Hour 1 | D | Open. Team chose bun for JS tooling (R9). |
+| D20 | How Bazel reads npm packages when the team uses bun (2026-12-03: `apps/web` has its own `bun.lock`; no Bazel target yet) | (a) `bun install --yarn` writes `yarn.lock` and `npm_translate_lock(yarn_lock=...)` reads it (untested); (b) add `pnpm-lock.yaml` only for Bazel, bun for everything else; (c) bun only for local dev, pnpm for the web app. `aspect_rules_js` 3.6.1 has no `bun.lock` support | Hour 1 | D | Open. Team chose bun for JS tooling (R9). |
 | D21 | API details missing from `04-api-spec.md`, proposed in `api/openapi.yaml` (each marked [OPEN] there) | List/detail/similar/collections/`events/ticket` response bodies; where `existing_item_id` sits in the 409 body; `X-Team-Id` is not sent to `/v1/me`, `POST /v1/teams` and `POST /v1/invites/{code}/accept` (04 and 12 say every request) | Hour 0 | C | |
 | D22 | Qdrant Cloud cluster: region and account owner | Free cluster in a region near the API host (Neon is AWS us-east-2); owner keeps it active (free clusters are suspended after 1 week unused, deleted after 4 weeks) | Hour 0 | D | Cluster created 2026-12-03 in AWS **eu-central-1** (Neon is us-east-2, so API-to-Qdrant calls cross the Atlantic; check in V27). Owner not recorded. Key in use is a manage key; replace with read-only (API) and write (worker) keys |
 | D23 | Evaluate EmbeddingGemma 2 (text, image, video, audio in one 768-d space, Apache-2.0) as a later replacement | Only after V28; needs PyTorch + sentence-transformers in the worker | After demo | D | |
@@ -80,3 +80,4 @@ result and the date when resolved.
 | R10 | Neon project and database | Neon database `neondb` (PostgreSQL 18.7). Connection string kept only in the git-ignored `.env`. Connection and `0001_init.sql` dry run (rolled back) checked on 2026-12-02; no schema applied yet | 2026-12-02 |
 | R11 | Vector database | Qdrant (Cloud free tier for the hackathon); Neon keeps app data and all text; pgvector not used (ADR 0007) | 2026-12-03 |
 | R12 | Embedding models | Text: `ibm-granite/granite-embedding-small-english-r2` (384). Images: `google/siglip2-base-patch16-224` (768). Keyword: Qdrant BM25 on full-text index (ADR 0008) | 2026-12-03 |
+| R13 | Code skeletons | Rust API, Python worker, web, Android, iOS created 2026-12-03 (see each README for versions and what was built) | 2026-12-03 |
