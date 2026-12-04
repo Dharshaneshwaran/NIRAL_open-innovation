@@ -72,6 +72,8 @@ function Gate() {
   return (
     <SessionContext.Provider value={value}>
       <Routes>
+        {/* For the Android app's WebView: the map without the sidebar and top bar. */}
+        <Route path="embed/map" element={<div className="min-h-dvh bg-background p-2"><MapPage /></div>} />
         <Route element={<Shell />}>
           <Route index element={<LibraryPage />} />
           <Route path="save" element={<SavePage />} />

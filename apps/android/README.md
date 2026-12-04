@@ -14,3 +14,9 @@ Open this folder in Android Studio and let it sync (it downloads Gradle and depe
 - Tap the profile button (top right of the Library) and choose **Sign in**, then enter the API address, email, and password. Sign-in exchanges the credentials for a session token, which is stored securely and restored on app launch. A queued WorkManager save keeps its request and token encrypted with an Android Keystore key until it succeeds or fails permanently; completed job data is removed.
 - The app loads teams from `GET /v1/me`, then sends the selected team in `X-Team-Id` for team routes. It lists items and queues one URL or text note with optional note/tags in WorkManager. Pending saves retry after temporary network/server errors, and the app reports **Saved** or **Already saved in this team** when complete. It refreshes every 3 seconds while an item is queued or processing.
 - Share a link or plain text from another app and choose HyperMind. The shared URL/text opens prefilled in the save form; review it and tap **Save to team**. Images and files are not accepted until the backend upload flow is ready; do not call `/v1/uploads` yet.
+
+## Map tab (3D map from the web app)
+
+The Map tab shows the web app's 3D map (`/embed/map`) in a WebView, so phone and web look the same. It loads from port 3000 on the API host: on a USB phone also run `adb reverse tcp:3000 tcp:3000`; the emulator reaches it at `10.0.2.2:3000`. If the page cannot load, the tab shows the simple built-in map and says why.
+
+Sign in with the same email and password as the web app (`POST /v1/auth/login`).

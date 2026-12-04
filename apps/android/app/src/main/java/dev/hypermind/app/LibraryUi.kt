@@ -315,6 +315,7 @@ internal fun HyperMindShell(
     loadingMap: Boolean,
     mapError: String?,
     selectedMapPoint: MapPoint?,
+    webMapUrl: String?,
     draft: SaveDraft,
     onDraftChange: (SaveDraft) -> Unit,
     onOpenProfile: () -> Unit,
@@ -396,6 +397,7 @@ internal fun HyperMindShell(
             AppTab.COLLECTIONS -> CollectionsScreen(onUnavailable = unavailable)
             AppTab.MAP -> MapScreen(
                     signedIn = signedIn,
+                    webMapUrl = webMapUrl,
                     map = map,
                     loading = loadingMap,
                     error = mapError,
@@ -1173,6 +1175,7 @@ private fun CollectionsScreen(onUnavailable: (String) -> Unit) {
 @Composable
 private fun MapScreen(
     signedIn: Boolean,
+    webMapUrl: String?,
     map: TeamMap?,
     loading: Boolean,
     error: String?,
@@ -1181,6 +1184,7 @@ private fun MapScreen(
     onSelectPoint: (MapPoint?) -> Unit,
     bottomSpace: Dp,
 ) {
+    var webMapError by remember(webMapUrl) { mutableStateOf<String?>(null) }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Spacer(Modifier.height(56.dp))
         ScreenTitle("Map")
@@ -1193,6 +1197,16 @@ private fun MapScreen(
                 onAction = {},
                 modifier = Modifier.weight(1f),
             )
+        } else if (webMapUrl != null && webMapError == null) {
+            // The same 3D map as the web app (three.js), loaded from the web app next to the API.
+            WebMap(
+                url = webMapUrl,
+                onUnavailable = { webMapError = it },
+                modifier = Modifier
+                    .weight(1f)
+                    .navigationBarsPadding()
+                    .padding(bottom = bottomSpace),
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -1202,6 +1216,10 @@ private fun MapScreen(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = bottomSpace),
             ) {
+                webMapError?.let {
+                    Notice("The 3D map needs the HyperMind web app on port 3000 ($it). Showing the simple map.", TextSecondary)
+                    Spacer(Modifier.height(10.dp))
+                }
                 TeamMapScreen(
                     data = map,
                     loading = loading,

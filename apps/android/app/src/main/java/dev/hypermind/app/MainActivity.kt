@@ -347,6 +347,7 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                 loadingMap = loadingMap,
                 mapError = mapError,
                 selectedMapPoint = selectedMapPoint,
+                webMapUrl = team?.let { embedMapUrl(baseUrl, token, it.id) }.takeIf { signedIn },
                 draft = draft,
                 onDraftChange = { draft = it },
                 onOpenProfile = { showProfile = true },
@@ -428,7 +429,7 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                     connectionHint = if (defaultApiAddress.contains("10.0.2.2")) {
                         "Emulator detected: use http://10.0.2.2:8080."
                     } else {
-                        "Phone detected: keep USB connected and run adb reverse tcp:8080 tcp:8080; use http://127.0.0.1:8080."
+                        "Phone detected: keep USB connected and run adb reverse tcp:8080 tcp:8080 (and tcp:3000 tcp:3000 for the 3D map); use http://127.0.0.1:8080."
                     },
                     onSignIn = {
                         val url = normalizeApiBaseUrl(baseUrl)
@@ -557,6 +558,7 @@ private fun HyperMindPreview() {
             loadingMap = false,
             mapError = null,
             selectedMapPoint = null,
+            webMapUrl = null,
             draft = SaveDraft(),
             onDraftChange = {},
             onOpenProfile = {},
