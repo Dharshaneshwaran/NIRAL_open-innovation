@@ -167,6 +167,8 @@ Therefore:
    through the `ui_reference` image path (OCR + image vector) and are attached to the same item.
 6. `extraction_status` is usually `partial`. This is expected and shown honestly in the UI.
 
+**X and Reddit posts (built 2026-12-03, `services/worker/src/hypermind_worker/social.py`):** both sites block anonymous page fetches from the worker, so the worker uses their public oEmbed endpoints. X (`publish.twitter.com/oembed`) gives the post text, author and date: `full`, or `partial` when the post is only a t.co link. Reddit (`reddit.com/oembed`) gives only title, subreddit and author: always `partial`; the post body needs Reddit's OAuth API with an app the team registers. Deleted posts and 404 fail for good; 429 and 5xx retry.
+
 ### 4.7 `ui_reference` (images, screenshots)
 - Store original; generate a 512 px thumbnail.
 - OCR → `ocr` chunk.
