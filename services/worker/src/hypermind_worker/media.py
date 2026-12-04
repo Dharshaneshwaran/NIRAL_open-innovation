@@ -15,6 +15,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import httpx
+
 log = logging.getLogger("hypermind.media")
 
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 05 section 7
@@ -58,7 +60,7 @@ class Media:
     duration_s: float | None
     upload_date: str | None  # YYYYMMDD from yt-dlp
     cues: list[Cue] = field(default_factory=list)
-    transcript_source: str | None = None  # "subtitles" | "whisper" | None
+    transcript_source: str | None = None  # "subtitles" | "whisper" | "elevenlabs" | None
     frames: list[Frame] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # user-safe remarks for partial results
 
@@ -175,7 +177,74 @@ def _whisper_model():
     return _whisper
 
 
-def transcribe(path: Path) -> list[Cue]:
+ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
+SENTENCE_END = (".", "?", "!", "।", "。")
+CUE_MAX_MS = 12_000  # one cue at most ~12 s, like Whisper segments
+CUE_GAP_MS = 800  # a pause this long starts a new cue
+
+
+def words_to_cues(words: list[dict]) -> list[Cue]:
+    """ElevenLabs word list -> cues split at sentence ends, pauses or every ~12 s.
+    Audio events such as (music) are skipped: they are not speech (05 section 4.4)."""
+    cues: list[Cue] = []
+    buf: list[str] = []
+    start = end = None
+    for w in words:
+        kind, text = w.get("type"), w.get("text") or ""
+        if kind == "spacing":
+            if buf:
+                buf.append(" ")
+            continue
+        if kind != "word" or w.get("start") is None:
+            continue
+        ws, we = int(float(w["start"]) * 1000), int(float(w.get("end", w["start"])) * 1000)
+        if buf and end is not None and (ws - end > CUE_GAP_MS or ws - start > CUE_MAX_MS):
+            cues.append(Cue(start, end, "".join(buf).strip()))
+            buf, start = [], None
+        if start is None:
+            start = ws
+        buf.append(text)
+        end = we
+        if text.endswith(SENTENCE_END):
+            cues.append(Cue(start, end, "".join(buf).strip()))
+            buf, start = [], None
+    if buf and start is not None and "".join(buf).strip():
+        cues.append(Cue(start, end, "".join(buf).strip()))
+    return cues
+
+
+def transcribe_elevenlabs(path: Path, client: httpx.Client | None = None) -> list[Cue]:
+    """ElevenLabs Scribe (docs: elevenlabs.io/docs/api-reference/speech-to-text/convert)."""
+    key = os.environ["ELEVENLABS_API_KEY"]
+    own = client is None
+    client = client or httpx.Client(timeout=300)
+    try:
+        with path.open("rb") as fh:
+            r = client.post(ELEVENLABS_STT_URL, headers={"xi-api-key": key},
+                            data={"model_id": os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v2"),
+                                  "tag_audio_events": "true", "timestamps_granularity": "word"},
+                            files={"file": (path.name, fh, "application/octet-stream")})
+    finally:
+        if own:
+            client.close()
+    if r.status_code != 200:
+        # Never log the key; the body holds only ElevenLabs' error message.
+        raise RuntimeError(f"ElevenLabs speech-to-text answered {r.status_code}: {r.text[:200]}")
+    return words_to_cues(r.json().get("words") or [])
+
+
+def transcribe(path: Path) -> tuple[list[Cue], str]:
+    """Returns the cues and which engine made them. TRANSCRIBE_PROVIDER=elevenlabs uses Scribe and
+    falls back to local Whisper if it fails (no credits, outage); the default is Whisper."""
+    if os.environ.get("TRANSCRIBE_PROVIDER", "whisper").lower() == "elevenlabs" and os.environ.get("ELEVENLABS_API_KEY"):
+        try:
+            return transcribe_elevenlabs(path), "elevenlabs"
+        except (httpx.HTTPError, RuntimeError, ValueError) as e:
+            log.warning("ElevenLabs transcription failed, using Whisper: %s", e)
+    return transcribe_whisper(path), "whisper"
+
+
+def transcribe_whisper(path: Path) -> list[Cue]:
     segments, _info = _whisper_model().transcribe(str(path), beam_size=5, vad_filter=True)
     cues = []
     for s in segments:
@@ -258,8 +327,8 @@ def fetch_media(url: str, item_type: str) -> tuple[Media, Path]:
             if video is None:
                 raise MediaError("Video could not be downloaded", retryable=True)
             if not media.cues:
-                media.cues = transcribe(video)
-                media.transcript_source = "whisper" if media.cues else None
+                media.cues, engine = transcribe(video)
+                media.transcript_source = engine if media.cues else None
             if not is_video:
                 media.frames = sample_frames(video, duration, workdir)
                 for f in media.frames:

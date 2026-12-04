@@ -82,3 +82,5 @@ result and the date when resolved.
 | R12 | Embedding models | Text: `ibm-granite/granite-embedding-small-english-r2` (384). Images: `google/siglip2-base-patch16-224` (768). Keyword: Qdrant BM25 on full-text index (ADR 0008) | 2026-12-03 |
 | R14 | Neon schema applied | `0001_init.sql` applied to Neon `main` with `bun --env-file=.env tools/migrate.ts` (tracked in `schema_migrations`); 14 tables + tracking table | 2026-12-03 |
 | R13 | Code skeletons | Rust API, Python worker, web, Android, iOS created 2026-12-03 (see each README for versions and what was built) | 2026-12-03 |
+
+**Transcription provider (2026-12-03):** ElevenLabs Scribe (`scribe_v2`, `POST /v1/speech-to-text`) is optional via `TRANSCRIBE_PROVIDER=elevenlabs`; any error falls back to local Whisper `small` (D8). Measured on team root's Instagram reels: Scribe transcribed Tamil correctly (Whisper's Tamil was garbled) and found speech in a song reel where Whisper found none; English results were close, Scribe with punctuation and correct names. A reel took 5.6 s (v2) / 7.7 s (v3) in the API.
