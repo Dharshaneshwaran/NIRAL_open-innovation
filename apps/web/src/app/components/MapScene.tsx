@@ -37,9 +37,19 @@ type Scene = {
   titleLabels: CSS2DObject[]
   itemLabel: CSS2DObject
   glide: ((target: THREE.Vector3, distance: number) => void) | null
+  radius: number
+  center: THREE.Vector3
+  moved: boolean // the user rotated or zoomed: stop refitting on resize
 }
 
 const pos = (p: { x: number; y: number; z: number | null }) => new THREE.Vector3(p.x, -p.y, p.z ?? 0)
+
+/** Camera distance at which a sphere of `radius` fits the narrower side of the view (phones are portrait). */
+function fitDistance(camera: THREE.PerspectiveCamera, radius: number) {
+  const v = THREE.MathUtils.degToRad(camera.fov) / 2
+  const h = Math.atan(Math.tan(v) * camera.aspect)
+  return (radius * 1.4) / Math.sin(Math.min(v, h)) // 1.4: room for group names on the dots at the edge
+}
 
 /** Soft round sprite for the glow around each item. */
 function haloTexture() {
@@ -100,7 +110,10 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     controls.maxDistance = 8
     controls.autoRotate = true
     controls.autoRotateSpeed = 0.5
-    controls.addEventListener('start', () => (controls.autoRotate = false)) // the user takes over
+    controls.addEventListener('start', () => {
+      controls.autoRotate = false // the user takes over
+      if (s.current) s.current.moved = true
+    })
 
     const tag = document.createElement('div')
     tag.className = 'pointer-events-none max-w-56 truncate rounded-md bg-stone-900 px-2 py-0.5 text-[11px] font-medium text-white shadow'
@@ -113,19 +126,38 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
       const dir = camera.position.clone().sub(controls.target).normalize()
       flight = { from: camera.position.clone(), to: target.clone().add(dir.multiplyScalar(distance)), fromT: controls.target.clone(), toT: target.clone(), t0: performance.now() }
     }
-    s.current = { renderer, labels, camera, controls, scene, dots: null, halos: null, links: null, groupLabels: [], titleLabels: [], itemLabel, glide }
+    s.current = { renderer, labels, camera, controls, scene, dots: null, halos: null, links: null, groupLabels: [], titleLabels: [], itemLabel, glide, radius: 1.3, center: new THREE.Vector3(), moved: false }
 
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight
       renderer.setSize(w, h)
       labels.setSize(w, h)
-      camera.aspect = w / Math.max(h, 1)
+      if (!w || !h) return // not laid out yet; the observer calls again
+      camera.aspect = w / h
       camera.updateProjectionMatrix()
+      const sc = s.current
+      if (sc && !sc.moved) {
+        controls.target.copy(sc.center)
+        camera.position.copy(sc.center).add(HOME.clone().setLength(fitDistance(camera, sc.radius)))
+      }
     }
     const ro = new ResizeObserver(resize)
     ro.observe(el)
     resize()
 
+    // Group names that overlap: keep the bigger group's name (clusters arrive largest first).
+    let lastDeclutter = 0
+    const declutter = () => {
+      const kept: DOMRect[] = []
+      for (const l of s.current?.groupLabels ?? []) {
+        const el = l.element
+        el.style.visibility = 'visible'
+        const r = el.getBoundingClientRect()
+        const hit = kept.some(k => r.left < k.right && r.right > k.left && r.top < k.bottom && r.bottom > k.top)
+        if (hit) el.style.visibility = 'hidden'
+        else kept.push(r)
+      }
+    }
     let frame = 0
     const loop = (now: number) => {
       if (flight) {
@@ -137,6 +169,10 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
       controls.update()
       renderer.render(scene, camera)
       labels.render(scene, camera)
+      if (now - lastDeclutter > 200) {
+        lastDeclutter = now
+        declutter()
+      }
       frame = requestAnimationFrame(loop)
     }
     frame = requestAnimationFrame(loop)
@@ -249,7 +285,12 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
       return l
     })
     sc.scene.add(links, halos, dots)
-    Object.assign(sc, { dots, halos, links, groupLabels })
+    const sphere = new THREE.Sphere().setFromPoints(vs.length ? vs : [new THREE.Vector3()])
+    Object.assign(sc, { dots, halos, links, groupLabels, radius: Math.max(0.3, sphere.radius), center: sphere.center.clone() })
+    if (!sc.moved) {
+      sc.controls.target.copy(sc.center)
+      sc.camera.position.copy(sc.center).add(HOME.clone().setLength(fitDistance(sc.camera, sc.radius)))
+    }
   }, [points, clusters])
 
   // 3. Colours, dimming and the selection; cheap, runs on every filter change.
@@ -300,7 +341,7 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     if (!on.length) return
     const sphere = new THREE.Sphere().setFromPoints(on.map(pos))
     if (filtered) sc.controls.autoRotate = false
-    sc.glide(filtered ? sphere.center : new THREE.Vector3(), filtered ? Math.max(1.5, sphere.radius * 3.6) : HOME.length())
+    sc.glide(filtered ? sphere.center : sc.center, filtered ? Math.max(1.5, fitDistance(sc.camera, sphere.radius)) : fitDistance(sc.camera, sc.radius))
   }, [activeKey]) // reframe only when the set of matches changes
 
   const zoom = (f: number) => {
@@ -312,7 +353,8 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     const sc = s.current
     if (!sc?.glide) return
     sc.controls.autoRotate = true
-    sc.glide(new THREE.Vector3(), HOME.length())
+    sc.moved = false
+    sc.glide(sc.center, fitDistance(sc.camera, sc.radius))
   }
 
   if (failed) {
