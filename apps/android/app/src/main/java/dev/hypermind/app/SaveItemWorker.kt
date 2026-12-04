@@ -78,6 +78,7 @@ class SaveItemWorker(context: Context, parameters: WorkerParameters) : Worker(co
 
         const val PREFS = "hypermind_session"
         const val KEY_API_URL = "api_url"
+        const val KEY_TEAM_ID = "team_id"
         const val KEY_LAST_SAVE_WORK_ID = "last_save_work_id"
     }
 }

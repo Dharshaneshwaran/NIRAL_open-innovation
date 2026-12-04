@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 data class Team(val id: String, val name: String, val role: String)
 
@@ -24,6 +25,41 @@ data class SavedItem(
     val url: String?,
     val savedBy: String,
     val createdAt: String,
+    val summary: String? = null,
+    val tags: List<String> = emptyList(),
+    val thumbnailUrl: String? = null,
+)
+
+data class SearchMatch(
+    val item: SavedItem,
+    val snippet: String,
+    val kind: String,
+)
+
+enum class SearchMode(val apiValue: String, val label: String) {
+    ALL("all", "All"),
+    TEXT("text", "Text"),
+    IMAGE("image", "Images"),
+}
+
+enum class SearchItemType(val apiValue: String, val label: String) {
+    ARTICLE("article", "Article"),
+    DOCS("docs", "Docs"),
+    PAGE("page", "Page"),
+    REEL("reel", "Reel"),
+    VIDEO("video", "Video"),
+    SOCIAL_POST("social_post", "Post"),
+    SKILL("skill", "Skill"),
+    UI_REFERENCE("ui_reference", "UI reference"),
+    REPO("repo", "Repo"),
+    DOCUMENT("document", "Document"),
+}
+
+/** Result of `POST /v1/auth/login` (ADR 0009): a 30-day session token. */
+data class Session(
+    val token: String,
+    val email: String,
+    val displayName: String,
 )
 
 data class MapCluster(
@@ -54,6 +90,7 @@ data class SaveInput(
     val note: String? = null,
     val sharedText: String? = null,
     val tags: List<String> = emptyList(),
+    val typeHint: String? = null,
 )
 
 class ApiException(
@@ -65,6 +102,27 @@ class ApiException(
 /** Small API client for the endpoints currently implemented by the backend. */
 class ApiClient(baseUrl: String, private val token: String) {
     private val baseUrl = baseUrl.trim().trimEnd('/')
+
+    companion object {
+        /** `POST /v1/auth/login`: the server answers 401 for a wrong email or password and 429 after repeated failures. */
+        fun login(baseUrl: String, email: String, password: String): Session {
+            val body = JSONObject().put("email", email).put("password", password)
+            val response = ApiClient(baseUrl, "").request("POST", "/v1/auth/login", jsonBody = body)
+            val token = response.optString("token").takeIf(String::isNotBlank)
+                ?: throw ApiException(200, "Sign-in response did not include a session token.")
+            val user = response.optJSONObject("user")
+            return Session(
+                token = token,
+                email = user?.optString("email").orEmpty(),
+                displayName = user?.optString("display_name").orEmpty(),
+            )
+        }
+    }
+
+    /** `POST /v1/auth/logout`: revokes this session token on the server. */
+    fun logout() {
+        request("POST", "/v1/auth/logout")
+    }
 
     fun getMe(): SessionUser {
         val body = request("GET", "/v1/me")
@@ -88,20 +146,45 @@ class ApiClient(baseUrl: String, private val token: String) {
         val body = request("GET", "/v1/items?limit=30", teamId = teamId)
         val items = body.optJSONArray("items") ?: JSONArray()
         return (0 until items.length()).mapNotNull { index ->
-            val item = items.optJSONObject(index) ?: return@mapNotNull null
-            val savedBy = item.optJSONObject("saved_by")
-            SavedItem(
-                id = item.optString("id"),
-                type = item.optString("type", "unknown"),
-                status = item.optString("status", "queued"),
-                extractionStatus = item.optionalString("extraction_status"),
-                title = item.optionalString("title"),
-                sourceDomain = item.optionalString("source_domain"),
-                url = item.optionalString("url"),
-                savedBy = savedBy?.optString("display_name", "Team member") ?: "Team member",
-                createdAt = item.optString("created_at"),
-            ).takeIf { it.id.isNotBlank() }
+            items.optJSONObject(index)?.let(::parseItem)
         }
+    }
+
+    /** `GET /v1/search`: hybrid meaning + keyword search over the team's saved items. */
+    fun search(
+        teamId: String,
+        query: String,
+        mode: SearchMode,
+        types: Set<SearchItemType>,
+    ): List<SearchMatch> {
+        val parameters = mutableListOf(
+            "q=${URLEncoder.encode(query, "UTF-8")}",
+            "mode=${mode.apiValue}",
+            "limit=20",
+        )
+        val selectedTypes = SearchItemType.values().filter { it in types }
+        if (selectedTypes.isNotEmpty()) {
+            val encodedTypes = URLEncoder.encode(selectedTypes.joinToString(",") { it.apiValue }, "UTF-8")
+            parameters += "types=$encodedTypes"
+        }
+        val body = request("GET", "/v1/search?${parameters.joinToString("&")}", teamId = teamId)
+        val results = body.optJSONArray("results") ?: JSONArray()
+        return (0 until results.length()).mapNotNull { index ->
+            val result = results.optJSONObject(index) ?: return@mapNotNull null
+            val item = result.optJSONObject("item") ?: return@mapNotNull null
+            val match = result.optJSONObject("match")
+            SearchMatch(
+                item = parseItem(item),
+                snippet = match?.optionalString("snippet").orEmpty(),
+                kind = match?.optString("kind", "body") ?: "body",
+            )
+        }
+    }
+
+    /** `POST /v1/items/{id}/retry`: puts a failed item back in the processing queue. */
+    fun retryItem(teamId: String, id: String): SavedItem {
+        val response = request("POST", "/v1/items/$id/retry", teamId = teamId)
+        return parseItem(response.getJSONObject("item"))
     }
 
     fun getTeamMap(teamId: String): TeamMap {
@@ -146,6 +229,7 @@ class ApiClient(baseUrl: String, private val token: String) {
         input.note?.takeIf(String::isNotBlank)?.let { body.put("note", it) }
         input.sharedText?.takeIf(String::isNotBlank)?.let { body.put("shared_text", it) }
         body.put("tags", JSONArray(input.tags))
+        input.typeHint?.let { body.put("type_hint", it) }
         val response = request("POST", "/v1/items", teamId = teamId, jsonBody = body)
         return parseItem(response.getJSONObject("item"))
     }
@@ -161,7 +245,7 @@ class ApiClient(baseUrl: String, private val token: String) {
             connectTimeout = 10_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $token")
+            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
             teamId?.let { setRequestProperty("X-Team-Id", it) }
             if (jsonBody != null) {
                 doOutput = true
@@ -215,11 +299,19 @@ class ApiClient(baseUrl: String, private val token: String) {
             url = item.optionalString("url"),
             savedBy = savedBy?.optString("display_name", "Team member") ?: "Team member",
             createdAt = item.optString("created_at"),
+            summary = item.optionalString("summary"),
+            tags = item.stringList("tags"),
+            thumbnailUrl = item.optionalString("thumbnail_url"),
         )
     }
 }
 
 internal fun JSONObject.optionalString(key: String): String? =
     if (isNull(key)) null else optString(key).takeIf(String::isNotBlank)
+
+internal fun JSONObject.stringList(key: String): List<String> {
+    val array = optJSONArray(key) ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+}
 
 fun normalizeApiBaseUrl(raw: String): String = raw.trim().trimEnd('/')

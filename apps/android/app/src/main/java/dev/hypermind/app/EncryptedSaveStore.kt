@@ -1,15 +1,10 @@
 package dev.hypermind.app
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.KeyStore
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Holds queued save requests encrypted at rest until WorkManager finishes them. */
@@ -51,22 +46,7 @@ class EncryptedSaveStore(context: Context) {
         File(directory, "$id.bin").delete()
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(
-                KeyGenParameterSpec.Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true)
-                    .build(),
-            )
-            generateKey()
-        }
-    }
+    private fun getOrCreateKey() = AndroidKeyStoreKeys.getOrCreateAesKey(KEY_ALIAS)
 
     private fun SaveInput.toJson() = JSONObject().apply {
         put("url", url)
@@ -74,6 +54,7 @@ class EncryptedSaveStore(context: Context) {
         put("note", note)
         put("shared_text", sharedText)
         put("tags", JSONArray(tags))
+        put("type_hint", typeHint)
     }
 
     private fun JSONObject.toSaveInput(): SaveInput = SaveInput(
@@ -84,6 +65,7 @@ class EncryptedSaveStore(context: Context) {
         tags = (optJSONArray("tags") ?: JSONArray()).let { array ->
             (0 until array.length()).mapNotNull(array::optString)
         },
+        typeHint = optionalString("type_hint"),
     )
 
     companion object {
