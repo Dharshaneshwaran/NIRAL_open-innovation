@@ -66,3 +66,18 @@ def test_default_provider_is_whisper(monkeypatch, tmp_path: Path):
     monkeypatch.delenv("TRANSCRIBE_PROVIDER", raising=False)
     monkeypatch.setattr(media, "transcribe_whisper", lambda path: [])
     assert media.transcribe(tmp_path / "a.mp4") == ([], "whisper")
+
+
+def test_has_audio_on_a_file_without_sound(tmp_path: Path):
+    import av
+    p = tmp_path / "silent.mp4"
+    with av.open(str(p), "w") as out:  # 1 video frame, no audio stream
+        s = out.add_stream("mpeg4", rate=1)
+        s.width = s.height = 16
+        import numpy as np
+        frame = av.VideoFrame.from_ndarray(np.zeros((16, 16, 3), dtype=np.uint8), format="rgb24")
+        for packet in s.encode(frame):
+            out.mux(packet)
+        for packet in s.encode():
+            out.mux(packet)
+    assert media.has_audio(p) is False

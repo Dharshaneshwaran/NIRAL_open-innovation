@@ -233,6 +233,17 @@ def transcribe_elevenlabs(path: Path, client: httpx.Client | None = None) -> lis
     return words_to_cues(r.json().get("words") or [])
 
 
+def has_audio(path: Path) -> bool:
+    """True if the file has at least one sound stream (PyAV)."""
+    import av
+
+    try:
+        with av.open(str(path)) as container:
+            return len(container.streams.audio) > 0
+    except Exception:  # unreadable file: let the transcriber report it
+        return True
+
+
 def transcribe(path: Path) -> tuple[list[Cue], str]:
     """Returns the cues and which engine made them. TRANSCRIBE_PROVIDER=elevenlabs uses Scribe and
     falls back to local Whisper if it fails (no credits, outage); the default is Whisper."""
@@ -331,8 +342,17 @@ def fetch_media(url: str, item_type: str) -> tuple[Media, Path]:
             if video is None:
                 raise MediaError("Video could not be downloaded", retryable=True)
             if not media.cues:
-                media.cues, engine = transcribe(video)
-                media.transcript_source = engine if media.cues else None
+                if not has_audio(video):
+                    # Silent clips and some carousel videos have no sound track; ElevenLabs then answers
+                    # 400 and Whisper crashes (IndexError in PyAV), which used to fail the whole item.
+                    media.notes.append("This video has no sound; saved its caption and on-screen text")
+                else:
+                    try:
+                        media.cues, engine = transcribe(video)
+                        media.transcript_source = engine if media.cues else None
+                    except Exception:  # a bad sound track must not lose the caption, frames and OCR
+                        log.exception("transcribing %s failed", url)
+                        media.notes.append("The sound could not be transcribed; saved caption and on-screen text")
             if not is_video:
                 media.frames = sample_frames(video, duration, workdir)
                 for f in media.frames:
