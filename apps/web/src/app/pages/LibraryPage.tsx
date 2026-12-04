@@ -1,5 +1,5 @@
 import { TYPE_LABEL } from '@/lib/format'
-import { Inbox, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useItems } from '@/api/hooks'
@@ -7,7 +7,9 @@ import { ITEM_TYPES, type ItemType } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { EmptyState, ErrorNotice, PageHeader } from '../components/common'
+import { Drawer } from '@lucasmarkes/hairline/react'
+import { ErrorNotice, PageHeader } from '../components/common'
+import { HairlineState } from '../components/HairlineState'
 import { ItemCard } from '../components/ItemCard'
 import { useSession } from '../session'
 
@@ -78,7 +80,7 @@ export function LibraryPage() {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <EmptyState icon={Inbox}>
+        <HairlineState figure={Drawer} label="An empty drawer">
           {types.length || status ? (
             'Nothing matches these filters.'
           ) : (
@@ -86,7 +88,7 @@ export function LibraryPage() {
               Nothing saved yet. <Link to="/save">Save a link or a note</Link> and it appears here once it is processed.
             </>
           )}
-        </EmptyState>
+        </HairlineState>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {items.map(item => (

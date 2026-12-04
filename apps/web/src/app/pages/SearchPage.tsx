@@ -1,5 +1,4 @@
 import { TYPE_LABEL } from '@/lib/format'
-import { SearchX, Sparkles } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useSearch, type SearchMode } from '@/api/hooks'
@@ -8,7 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { EmptyState, ErrorNotice, PageHeader } from '../components/common'
+import { Loupe, Sieve } from '@lucasmarkes/hairline/react'
+import { ErrorNotice, PageHeader } from '../components/common'
+import { HairlineState } from '../components/HairlineState'
 import { ItemCard } from '../components/ItemCard'
 import { useSession } from '../session'
 
@@ -77,7 +78,7 @@ export function SearchPage() {
       <ErrorNotice error={search.error} />
 
       {!q ? (
-        <EmptyState icon={Sparkles}>Search docs, articles and notes your team saved. Try a question like you would ask a colleague.</EmptyState>
+        <HairlineState figure={Loupe} label="A magnifying glass">Search docs, articles and notes your team saved. Try a question like you would ask a colleague.</HairlineState>
       ) : search.isPending ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }, (_, i) => (
@@ -85,7 +86,7 @@ export function SearchPage() {
           ))}
         </div>
       ) : search.data && search.data.length === 0 ? (
-        <EmptyState icon={SearchX}>Nothing in your team's memory matches “{q}”.</EmptyState>
+        <HairlineState figure={Sieve} label="A sieve with nothing caught">Nothing in your team's memory matches “{q}”.</HairlineState>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {search.data?.map(r => (

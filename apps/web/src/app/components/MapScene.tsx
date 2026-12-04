@@ -8,6 +8,9 @@ export type ScenePoint = { id: string; x: number; y: number; z: number | null; c
 export type SceneCluster = { id: string; label: string; center: [number, number]; center_z: number | null }
 
 const BG = '#ffffff'
+// Darker versions of the map palette (MapPage PALETTE) so group names stay readable on white.
+const PALETTE_TEXT = ['#2f4a66', '#a35c12', '#356130', '#9c2f31', '#6e4664', '#3f6e6a', '#806a10', '#a8475a', '#5c4434', '#6b6560',
+  '#2c5d5a', '#6e5c1b', '#86405c', '#4a4442', '#4d7470', '#8a7422', '#4c7a44', '#a14f4c', '#7a5670', '#4f6f8a']
 const RADIUS = 0.028
 const NEIGHBOUR_LINKS = 2
 const HOME = new THREE.Vector3(0, 0.35, 3.1)
@@ -275,12 +278,13 @@ export function MapScene<P extends ScenePoint>({ points, clusters, active, filte
     lg.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3))
     const links = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#94a3b8', transparent: true, opacity: 0.35, depthWrite: false }))
 
-    const groupLabels = clusters.map(c => {
+    const groupLabels = clusters.map((c, i) => {
       const div = document.createElement('div')
-      div.className = 'pointer-events-none whitespace-nowrap rounded-full border border-stone-200 bg-white/85 px-2.5 py-0.5 text-xs font-semibold text-stone-800 shadow-sm backdrop-blur-sm'
+      div.style.color = PALETTE_TEXT[i % PALETTE_TEXT.length] // name in its group's colour, darkened for contrast
+      div.className = 'hm-map-label pointer-events-none whitespace-nowrap text-[11px] font-medium tracking-tight text-stone-600'
       div.textContent = c.label
       const l = new CSS2DObject(div)
-      l.position.copy(pos({ x: c.center[0], y: c.center[1], z: c.center_z })).add(new THREE.Vector3(0, 0.12, 0))
+      l.position.copy(pos({ x: c.center[0], y: c.center[1], z: c.center_z })).add(new THREE.Vector3(0, 0.09, 0))
       sc.scene.add(l)
       return l
     })

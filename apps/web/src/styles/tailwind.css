@@ -116,3 +116,20 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Hairline figures (loading and empty states): the TMM workspace palette. */
+.hm-hairline {
+  width: 180px;
+  max-width: 60vw;
+  --hairline-plate: var(--card, #ffffff);
+  --hairline-hi: #202c4b;
+  --hairline-edge: #515b73;
+  --hairline-mid: #9aa3b8;
+  --hairline-lo: #dfe4ee;
+  --hairline-stroke: 0.9;
+}
+
+/* Map group names: plain text with a white halo, readable over points and lines. */
+.hm-map-label {
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+}

@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TYPE_LABEL } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { Hub, Terrain } from '@lucasmarkes/hairline/react'
 import { ErrorNotice, TypeIcon } from '../components/common'
+import { HairlineState } from '../components/HairlineState'
 import { ItemCard } from '../components/ItemCard'
 import { MapScene } from '../components/MapScene'
 import { useSession } from '../session'
@@ -131,12 +133,14 @@ export function MapPage() {
     setSelected(null)
   }
 
-  if (map.isPending) return <Loader2 className="m-8 size-6 animate-spin text-nav-icon" aria-label="Loading" />
+  if (map.isPending) return <HairlineState figure={Hub} label="Loading the team map">Loading the map…</HairlineState>
   if (map.error) return <ErrorNotice error={map.error} />
   if (!d?.map_run || points.length === 0) {
     return (
-      <div className="rounded-2xl border bg-card p-8 text-sm text-muted-foreground">
-        No map yet. The map is built once the team has 5 ready items; it can take a minute after that.
+      <div className="rounded-2xl border bg-card">
+        <HairlineState figure={Terrain} label="An empty map waiting for items">
+          No map yet. The map is built once the team has 5 ready items; it can take a minute after that.
+        </HairlineState>
       </div>
     )
   }
