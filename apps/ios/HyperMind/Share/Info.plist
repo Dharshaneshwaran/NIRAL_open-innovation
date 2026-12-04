@@ -20,6 +20,13 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>HyperMind connects to your development API on your local network.</string>
 	<key>SharedKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)com.hariprasath.niral.shared</string>
 	<key>NSExtension</key>

@@ -24,7 +24,8 @@ entitlement; the Bazel target is simulator-oriented and uses the App Group queue
 extension cannot read the app's Keychain token.
 
 The app's Neon Auth native sign-in flow and production API host are still open decisions in
-the architecture docs. For local development, enter the API base URL and development token;
+the architecture docs. For local development, enter the API base URL and development token. The app
+and Share Extension permit HTTP only for local-network development services;
 the app validates them with `GET /v1/me` and stores the token in Keychain. The development
 token is sent over HTTP on the local network, so use it only on a trusted private network.
 No backend URL or credentials are embedded in the project.

@@ -239,7 +239,8 @@
 				CODE_SIGN_ENTITLEMENTS = HyperMind/HyperMind.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
-				GENERATE_INFOPLIST_FILE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HyperMind/App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = HyperMind;
 				INFOPLIST_KEY_SharedKeychainGroup = "$(AppIdentifierPrefix)com.hariprasath.niral.shared";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -260,7 +261,8 @@
 				CODE_SIGN_ENTITLEMENTS = HyperMind/HyperMind.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
-				GENERATE_INFOPLIST_FILE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HyperMind/App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = HyperMind;
 				INFOPLIST_KEY_SharedKeychainGroup = "$(AppIdentifierPrefix)com.hariprasath.niral.shared";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
