@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "bun@1.4.5",
   "scripts": {
+    "dev": "bun tools/dev.ts",
     "build": "bazelisk build //...",
     "test": "bazelisk test //..."
   },
