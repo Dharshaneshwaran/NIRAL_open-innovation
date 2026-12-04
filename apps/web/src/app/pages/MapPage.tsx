@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Loader2, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Loader2, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '@/api/client'
@@ -275,15 +275,15 @@ function Legend({ rows, focus, onToggle }: {
         onClick={() => setOpen(true)}
         className="absolute right-3 top-14 z-10 cursor-pointer rounded-full border bg-background/90 px-3 py-1.5 text-xs shadow-sm backdrop-blur"
       >
-        Groups ({rows.length})
+        <span className="flex items-center gap-1">Groups ({rows.length}) <ChevronDown className="size-3.5" /></span>
       </button>
     )
   }
   return (
     <ul className="absolute right-3 top-14 z-10 max-h-[55%] w-56 overflow-y-auto rounded-xl border bg-background/90 p-1.5 text-xs shadow-sm backdrop-blur" aria-label="Legend">
-      <li className="sm:hidden">
-        <button type="button" onClick={() => setOpen(false)} className="w-full cursor-pointer rounded-lg px-2 py-1 text-left text-muted-foreground hover:bg-muted">
-          Hide groups
+      <li>
+        <button type="button" onClick={() => setOpen(false)} aria-label="Collapse the group list" className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-left text-muted-foreground hover:bg-muted">
+          Groups ({rows.length}) <ChevronUp className="size-3.5" />
         </button>
       </li>
       {rows.map(r => (
