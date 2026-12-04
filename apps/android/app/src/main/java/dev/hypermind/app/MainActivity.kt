@@ -117,7 +117,6 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
     }
     var showSignIn by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
-    var showAttendance by remember { mutableStateOf(false) }
     val libraryItems = remember { mutableStateListOf<SavedItem>() }
     var lastSaveWorkId by remember {
         mutableStateOf(preferences.getString(SaveItemWorker.KEY_LAST_SAVE_WORK_ID, null))
@@ -334,194 +333,190 @@ fun HyperMindApp(incomingShare: SharedContent? = null, onShareConsumed: () -> Un
                 showProfile = false
                 error = null
             }
-            if (showAttendance) {
-                AttendanceDemoApp(onExit = { showAttendance = false })
-            } else {
-                HyperMindShell(
-                    tab = selectedTab,
-                    onTabChange = { selectedTab = it },
-                    signedIn = signedIn,
-                    items = if (signedInClient != null) libraryItems else sampleItems,
-                    loading = loadingItems,
-                    error = if (signedIn) error else null,
-                    notice = if (signedIn) notice else null,
-                    busy = busy,
-                    teamName = if (signedIn) team?.name else "root",
-                    map = teamMap,
-                    loadingMap = loadingMap,
-                    mapError = mapError,
-                    selectedMapPoint = selectedMapPoint,
-                    draft = draft,
-                    onDraftChange = { draft = it },
-                    onOpenProfile = { showProfile = true },
-                    onOpenSignIn = { showSignIn = true },
-                    onRefresh = { refreshKey++ },
-                    onSave = { input ->
-                        val selected = team
-                        if (selected == null) {
-                            error = "Your account is not a member of a team yet."
+            HyperMindShell(
+                tab = selectedTab,
+                onTabChange = { selectedTab = it },
+                signedIn = signedIn,
+                items = if (signedInClient != null) libraryItems else sampleItems,
+                loading = loadingItems,
+                error = if (signedIn) error else null,
+                notice = if (signedIn) notice else null,
+                busy = busy,
+                teamName = if (signedIn) team?.name else "root",
+                map = teamMap,
+                loadingMap = loadingMap,
+                mapError = mapError,
+                selectedMapPoint = selectedMapPoint,
+                draft = draft,
+                onDraftChange = { draft = it },
+                onOpenProfile = { showProfile = true },
+                onOpenSignIn = { showSignIn = true },
+                onRefresh = { refreshKey++ },
+                onSave = { input ->
+                    val selected = team
+                    if (selected == null) {
+                        error = "Your account is not a member of a team yet."
+                    } else {
+                        busy = true
+                        error = null
+                        notice = null
+                        Worker.execute {
+                            val result = runCatching {
+                                SaveItemWorker.enqueue(context.applicationContext, token, selected.id, input)
+                            }
+                            MainThread.post {
+                                busy = false
+                                result.onSuccess { workId ->
+                                    preferences.edit()
+                                        .putString(SaveItemWorker.KEY_LAST_SAVE_WORK_ID, workId.toString())
+                                        .apply()
+                                    lastSaveWorkId = workId.toString()
+                                    notice = "Saving in the background. It will retry when your connection returns."
+                                    draft = SaveDraft()
+                                    selectedTab = AppTab.LIBRARY
+                                    onShareConsumed()
+                                }.onFailure { error = it.message ?: "Could not save this item." }
+                            }
+                        }
+                    }
+                },
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                searchMode = searchMode,
+                onSearchModeChange = { searchMode = it },
+                searchTypes = searchTypes,
+                onSearchTypesChange = { searchTypes = it },
+                searchMatches = searchMatches,
+                searching = searching,
+                searchError = searchError,
+                onRetry = { item ->
+                    val selected = team
+                    val api = signedInClient
+                    if (selected == null || api == null) {
+                        error = "Sign in to retry this item."
+                    } else {
+                        Worker.execute {
+                            val result = runCatching { api.retryItem(selected.id, item.id) }
+                            MainThread.post {
+                                result.onSuccess {
+                                    error = null
+                                    notice = "Retry started."
+                                    refreshKey++
+                                }.onFailure { failure ->
+                                    error = failure.message ?: "Could not retry this item."
+                                }
+                            }
+                        }
+                    }
+                },
+                onMapRefresh = { mapRefreshKey++ },
+                onMapPointSelected = { selectedMapPoint = it },
+            )
+
+            if (showSignIn) {
+                SignInSheet(
+                    baseUrl = baseUrl,
+                    onBaseUrlChange = { baseUrl = it },
+                    email = email,
+                    onEmailChange = { email = it },
+                    password = password,
+                    onPasswordChange = { password = it },
+                    error = error,
+                    busy = busy || restoringSession,
+                    showCloseButton = signedIn,
+                    initialConnection = !signedIn,
+                    connectionHint = if (defaultApiAddress.contains("10.0.2.2")) {
+                        "Emulator detected: use http://10.0.2.2:8080."
+                    } else {
+                        "Phone detected: keep USB connected and run adb reverse tcp:8080 tcp:8080; use http://127.0.0.1:8080."
+                    },
+                    onSignIn = {
+                        val url = normalizeApiBaseUrl(baseUrl)
+                        val enteredEmail = email.trim()
+                        val enteredPassword = password
+                        if (url.isBlank() || enteredEmail.isBlank() || enteredPassword.isBlank()) {
+                            error = "Enter the API address, email, and password."
                         } else {
                             busy = true
                             error = null
-                            notice = null
                             Worker.execute {
                                 val result = runCatching {
-                                    SaveItemWorker.enqueue(context.applicationContext, token, selected.id, input)
+                                    val session = ApiClient.login(url, enteredEmail, enteredPassword)
+                                    val api = ApiClient(url, session.token)
+                                    val me = api.getMe()
+                                    val selectedTeamId = preferences.getString(SaveItemWorker.KEY_TEAM_ID, null)
+                                    val selectedTeam = me.teams.firstOrNull { it.id == selectedTeamId }
+                                        ?: me.teams.firstOrNull()
+                                    val editor = preferences.edit().putString(SaveItemWorker.KEY_API_URL, url)
+                                    if (selectedTeam == null) {
+                                        editor.remove(SaveItemWorker.KEY_TEAM_ID)
+                                    } else {
+                                        editor.putString(SaveItemWorker.KEY_TEAM_ID, selectedTeam.id)
+                                    }
+                                    if (!editor.commit()) {
+                                        throw IllegalStateException("Could not save your connection settings.")
+                                    }
+                                    sessionTokenStore.save(session.token)
+                                    AuthenticatedSession(url, session.token, api, me, selectedTeam)
                                 }
                                 MainThread.post {
                                     busy = false
-                                    result.onSuccess { workId ->
-                                        preferences.edit()
-                                            .putString(SaveItemWorker.KEY_LAST_SAVE_WORK_ID, workId.toString())
-                                            .apply()
-                                        lastSaveWorkId = workId.toString()
-                                        notice = "Saving in the background. It will retry when your connection returns."
-                                        draft = SaveDraft()
-                                        selectedTab = AppTab.LIBRARY
-                                        onShareConsumed()
-                                    }.onFailure { error = it.message ?: "Could not save this item." }
-                                }
-                            }
-                        }
-                    },
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    searchMode = searchMode,
-                    onSearchModeChange = { searchMode = it },
-                    searchTypes = searchTypes,
-                    onSearchTypesChange = { searchTypes = it },
-                    searchMatches = searchMatches,
-                    searching = searching,
-                    searchError = searchError,
-                    onRetry = { item ->
-                        val selected = team
-                        val api = signedInClient
-                        if (selected == null || api == null) {
-                            error = "Sign in to retry this item."
-                        } else {
-                            Worker.execute {
-                                val result = runCatching { api.retryItem(selected.id, item.id) }
-                                MainThread.post {
-                                    result.onSuccess {
-                                        error = null
-                                        notice = "Retry started."
-                                        refreshKey++
-                                    }.onFailure { failure ->
-                                        error = failure.message ?: "Could not retry this item."
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onMapRefresh = { mapRefreshKey++ },
-                    onMapPointSelected = { selectedMapPoint = it },
-                )
-
-                if (showSignIn) {
-                    SignInSheet(
-                        baseUrl = baseUrl,
-                        onBaseUrlChange = { baseUrl = it },
-                        email = email,
-                        onEmailChange = { email = it },
-                        password = password,
-                        onPasswordChange = { password = it },
-                        error = error,
-                        busy = busy || restoringSession,
-                        showCloseButton = signedIn,
-                        initialConnection = !signedIn,
-                        connectionHint = if (defaultApiAddress.contains("10.0.2.2")) {
-                            "Emulator detected: use http://10.0.2.2:8080."
-                        } else {
-                            "Phone detected: keep USB connected and run adb reverse tcp:8080 tcp:8080; use http://127.0.0.1:8080."
-                        },
-                        onSignIn = {
-                            val url = normalizeApiBaseUrl(baseUrl)
-                            val enteredEmail = email.trim()
-                            val enteredPassword = password
-                            if (url.isBlank() || enteredEmail.isBlank() || enteredPassword.isBlank()) {
-                                error = "Enter the API address, email, and password."
-                            } else {
-                                busy = true
-                                error = null
-                                Worker.execute {
-                                    val result = runCatching {
-                                        val session = ApiClient.login(url, enteredEmail, enteredPassword)
-                                        val api = ApiClient(url, session.token)
-                                        val me = api.getMe()
-                                        val selectedTeamId = preferences.getString(SaveItemWorker.KEY_TEAM_ID, null)
-                                        val selectedTeam = me.teams.firstOrNull { it.id == selectedTeamId }
-                                            ?: me.teams.firstOrNull()
-                                        val editor = preferences.edit().putString(SaveItemWorker.KEY_API_URL, url)
-                                        if (selectedTeam == null) {
-                                            editor.remove(SaveItemWorker.KEY_TEAM_ID)
+                                    result.onSuccess { session ->
+                                        baseUrl = session.apiUrl
+                                        token = session.token
+                                        password = ""
+                                        client = session.api
+                                        user = session.user
+                                        activeTeam = session.team
+                                        error = if (session.user.teams.isEmpty()) {
+                                            "Your account is not a member of a team yet."
                                         } else {
-                                            editor.putString(SaveItemWorker.KEY_TEAM_ID, selectedTeam.id)
+                                            null
                                         }
-                                        if (!editor.commit()) {
-                                            throw IllegalStateException("Could not save your connection settings.")
-                                        }
-                                        sessionTokenStore.save(session.token)
-                                        AuthenticatedSession(url, session.token, api, me, selectedTeam)
-                                    }
-                                    MainThread.post {
-                                        busy = false
-                                        result.onSuccess { session ->
-                                            baseUrl = session.apiUrl
-                                            token = session.token
-                                            password = ""
-                                            client = session.api
-                                            user = session.user
-                                            activeTeam = session.team
-                                            error = if (session.user.teams.isEmpty()) {
-                                                "Your account is not a member of a team yet."
-                                            } else {
-                                                null
-                                            }
-                                            showSignIn = false
-                                        }.onFailure { error = it.message ?: "Could not connect to HyperMind." }
-                                    }
+                                        showSignIn = false
+                                    }.onFailure { error = it.message ?: "Could not connect to HyperMind." }
                                 }
                             }
-                        },
-                        onClose = {
-                            showSignIn = false
-                            error = null
-                        },
-                    )
-                }
+                        }
+                    },
+                    onClose = {
+                        showSignIn = false
+                        error = null
+                    },
+                )
+            }
 
-                if (showProfile) {
-                    ProfileDialog(
-                        signedIn = signedIn,
-                        displayName = user?.displayName.orEmpty(),
-                        team = team,
-                        teams = user?.teams.orEmpty(),
-                        onSignIn = {
-                            showProfile = false
-                            showSignIn = true
-                        },
-                        onSignOut = {
-                            showProfile = false
-                            signOut()
-                        },
-                        onTeamChange = {
-                            if (it.id != activeTeam?.id) {
-                                activeTeam = it
-                                if (!preferences.edit()
-                                        .putString(SaveItemWorker.KEY_TEAM_ID, it.id)
-                                        .commit()
-                                ) {
-                                    error = "Could not save the selected team."
-                                }
-                                teamMap = null
-                                selectedMapPoint = null
-                                error = null
-                                notice = null
+            if (showProfile) {
+                ProfileDialog(
+                    signedIn = signedIn,
+                    displayName = user?.displayName.orEmpty(),
+                    team = team,
+                    teams = user?.teams.orEmpty(),
+                    onSignIn = {
+                        showProfile = false
+                        showSignIn = true
+                    },
+                    onSignOut = {
+                        showProfile = false
+                        signOut()
+                    },
+                    onTeamChange = {
+                        if (it.id != activeTeam?.id) {
+                            activeTeam = it
+                            if (!preferences.edit()
+                                    .putString(SaveItemWorker.KEY_TEAM_ID, it.id)
+                                    .commit()
+                            ) {
+                                error = "Could not save the selected team."
                             }
-                        },
-                        onDismiss = { showProfile = false },
-                    )
-                }
+                            teamMap = null
+                            selectedMapPoint = null
+                            error = null
+                            notice = null
+                        }
+                    },
+                    onDismiss = { showProfile = false },
+                )
             }
         }
     }
