@@ -1,9 +1,18 @@
 # HyperMind
 
+> Shared team memory for AI coding tools: save it once, look it up over MCP instead of guessing.
+
 A shared team memory: save reels, social posts, articles, docs, UI references and skill
 files from your phone; HyperMind extracts their content into a vector database (Qdrant, with app data in Neon Postgres), shows it
 as a library and a map, and lets AI coding tools (OpenCode, Kiro) look things up over MCP
 instead of guessing.
+
+## What HyperMind does
+
+* Saves reels, social posts, articles, docs pages, UI references and skill files from a phone.
+* Extracts their content into Qdrant (vectors) with app data in Neon Postgres.
+* Shows saved items as a library and a map.
+* Serves saved content to AI coding tools (OpenCode, Kiro) over MCP.
 
 ## Folders
 
@@ -22,3 +31,8 @@ Setup: copy `.env.example` to `.env` and fill it in (`.env` is git-ignored). Jav
 
 Documentation phase. Open decisions and facts still to verify:
 [`docs/15-open-decisions.md`](docs/15-open-decisions.md).
+
+
+## License
+
+HyperMind's source code is licensed under the Apache License 2.0. See [`LICENSE`](LICENSE).
