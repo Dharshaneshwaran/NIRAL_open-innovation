@@ -196,13 +196,22 @@ final class ShareComposerModel: ObservableObject {
             )
 
             do {
-                guard let apiURL = UserDefaults(suiteName: SharedConfiguration.appGroup)?.string(forKey: "apiBaseURL"),
-                      let baseURL = URL(string: apiURL),
-                      let token = TokenStore.read(),
-                      let teamID = UserDefaults(suiteName: SharedConfiguration.appGroup)?.string(forKey: "teamID") else {
-                    try PendingShareQueue.enqueue(pending)
-                    status = "Will be saved when you open HyperMind."
-                    finishAfterDelay()
+                // Settings come from the App Group, or from the shared Keychain copy when the
+                // App Group is not available to the extension (SharedSettings in TokenStore.swift).
+                let apiURL = SharedSettings.apiBaseURL()
+                let token = TokenStore.read()
+                let teamID = SharedSettings.teamID()
+                guard let apiURL, let baseURL = URL(string: apiURL), let token, let teamID else {
+                    var missing: [String] = []
+                    if apiURL == nil { missing.append("API address") }
+                    if token == nil { missing.append("sign-in token") }
+                    if teamID == nil { missing.append("team") }
+                    if (try? PendingShareQueue.enqueue(pending)) != nil {
+                        status = "Will be saved when you open HyperMind."
+                        finishAfterDelay()
+                    } else {
+                        status = "Open the HyperMind app, connect and pick a team, then share again. Missing: \(missing.joined(separator: ", "))."
+                    }
                     return
                 }
                 let client = APIClient(baseURL: baseURL, token: token, teamID: teamID)
@@ -231,20 +240,18 @@ final class ShareComposerModel: ObservableObject {
                     finishAfterDelay()
                     return
                 }
-                do {
-                    try PendingShareQueue.enqueue(pending)
+                if (try? PendingShareQueue.enqueue(pending)) != nil {
                     status = "Will be saved when you open HyperMind. \(error.localizedDescription)"
                     finishAfterDelay()
-                } catch {
-                    status = error.localizedDescription
+                } else {
+                    status = "Could not save: \(error.localizedDescription)"
                 }
             } catch {
-                do {
-                    try PendingShareQueue.enqueue(pending)
+                if (try? PendingShareQueue.enqueue(pending)) != nil {
                     status = "Will be saved when you open HyperMind."
                     finishAfterDelay()
-                } catch {
-                    status = error.localizedDescription
+                } else {
+                    status = "Could not reach the HyperMind server: \(error.localizedDescription)"
                 }
             }
         }

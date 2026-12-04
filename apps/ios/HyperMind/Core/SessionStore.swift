@@ -23,6 +23,11 @@ final class SessionStore: ObservableObject {
         apiBaseURL = defaults.string(forKey: "apiBaseURL") ?? ""
         selectedTeamID = defaults.string(forKey: "teamID")
         token = TokenStore.read()
+        // Copy existing settings to the shared Keychain so the Share Extension can read them
+        // even when the App Group is not available to it.
+        if token != nil && !apiBaseURL.isEmpty {
+            SharedSettings.mirror(apiBaseURL: apiBaseURL, teamID: selectedTeamID)
+        }
         if token != nil && !apiBaseURL.isEmpty {
             Task { await restoreSession() }
         }
@@ -41,6 +46,8 @@ final class SessionStore: ObservableObject {
             let me = try await makeClient(teamID: nil).me()
             user = me
             if selectedTeamID == nil { selectedTeamID = me.teams.first?.id }
+            if let selectedTeamID { defaults.set(selectedTeamID, forKey: "teamID") }
+            SharedSettings.mirror(apiBaseURL: apiBaseURL, teamID: selectedTeamID)
             connected = true
             await syncPendingShares()
         } catch {
@@ -62,6 +69,7 @@ final class SessionStore: ObservableObject {
                 selectedTeamID = me.teams.first?.id
             }
             if let selectedTeamID { defaults.set(selectedTeamID, forKey: "teamID") }
+            SharedSettings.mirror(apiBaseURL: apiBaseURL, teamID: selectedTeamID)
             connected = true
             errorMessage = nil
             await syncPendingShares()
@@ -75,6 +83,7 @@ final class SessionStore: ObservableObject {
     func selectTeam(_ team: Team) {
         selectedTeamID = team.id
         defaults.set(team.id, forKey: "teamID")
+        SharedSettings.mirror(apiBaseURL: apiBaseURL, teamID: team.id)
         Task {
             await refreshItems()
             await refreshCollections()
@@ -90,6 +99,7 @@ final class SessionStore: ObservableObject {
         selectedTeamID = nil
         items = []
         defaults.removeObject(forKey: "teamID")
+        SharedSettings.mirror(apiBaseURL: nil, teamID: nil)
     }
 
     func createTeam(name: String) async throws {
