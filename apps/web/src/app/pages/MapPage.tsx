@@ -28,7 +28,9 @@ type MapData = {
 type ColorBy = 'group' | 'type'
 
 // Tableau 10: distinct, calm, colour-blind friendlier than random hues (also used by Embedding Atlas).
-const PALETTE = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc948', '#ff9da7', '#9c755f', '#bab0ac']
+// Tableau 10 first, then the darker half of Tableau 20, so up to 20 groups get distinct colours.
+const PALETTE = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc948', '#ff9da7', '#9c755f', '#bab0ac',
+  '#499894', '#b6992d', '#d37295', '#79706e', '#86bcb6', '#f1ce63', '#8cd17d', '#ff9d9a', '#d4a6c8', '#a0cbe8']
 const NONE = '#a8a29e'
 const PAGE = 12
 

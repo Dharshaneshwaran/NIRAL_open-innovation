@@ -33,7 +33,8 @@ STOPWORDS = set("""a an and are as at be by for from has have how in is it its o
 were will with you your we our can not but all any more most use using used new one two also into than
 then them they their there these those which what when where who why been do does did get got just like
 over out up so if no yes about after before between each other such only own same very via per vs
-really now people make made way want need know see first well much many even still here back time thing""".split())
+really now people make made way want need know see first well much many even still here back time thing
+http https www com html her his she him they them gonna got yeah okay also just very some any every other""".split())
 
 
 def team_filter(team_id: str) -> models.Filter:
@@ -62,32 +63,70 @@ def layout(vecs: np.ndarray, seed: int = 42) -> tuple[np.ndarray, np.ndarray, di
 
     n = len(vecs)
     neighbors = max(2, min(15, n - 1))
-    # 3D layout for the map (migration 0006); clusters still come from the separate 5-d projection.
-    xy = umap.UMAP(n_components=3, n_neighbors=neighbors, min_dist=0.1, metric="cosine", random_state=seed).fit_transform(vecs)
     dims = max(2, min(5, n - 2))
     emb = umap.UMAP(n_components=dims, n_neighbors=neighbors, min_dist=0.0, metric="cosine", random_state=seed).fit_transform(vecs)
-    # Doc 10: min_cluster_size = max(5, n/50). Small teams (< 50 items) use 3 so groups can form at all.
-    min_size = max(5, n // 50) if n >= 50 else 3
-    labels = HDBSCAN(min_cluster_size=min_size, min_samples=min(3, min_size)).fit_predict(emb)
-    params = {"umap": {"n_components": 3, "n_neighbors": neighbors, "min_dist": 0.1, "metric": "cosine", "random_state": seed},
-              "hdbscan": {"dims": dims, "min_cluster_size": min_size, "min_samples": min(3, min_size)},
+    # Leaf selection: the default ("eom") keeps only the most stable split, and a team whose items
+    # share one theme ends up with one giant group (team root, 2026-12-03: 78 UI/UX items -> 69 + 9).
+    # Leaf picks the finest stable groups (same data: 12 topical groups). Measured, see doc 10.
+    min_size = max(3, round(n / 20))
+    min_samples = 2
+    labels = HDBSCAN(min_cluster_size=min_size, min_samples=min_samples, cluster_selection_method="leaf").fit_predict(emb)
+    labels = attach_noise(emb, labels)
+    # 3D layout (migration 0006), guided by the groups (UMAP target_weight) so each group forms its own
+    # region instead of one mixed cloud; within a group, similar items still sit together. Measured on
+    # team root (78 items, 12 groups), distance between neighbouring groups / spread inside a group:
+    # unguided 1.9; weight 0.5 packed items on top of each other (0.016 apart, a sphere is 0.056 wide);
+    # weight 0.2 + min_dist 0.9 gives 4.8 with items 0.096 apart, so groups read apart and items stay visible.
+    xy = umap.UMAP(n_components=3, n_neighbors=neighbors, min_dist=0.9, metric="cosine", random_state=seed,
+                   target_weight=0.2).fit_transform(vecs, y=labels)
+    params = {"umap": {"n_components": 3, "n_neighbors": neighbors, "min_dist": 0.9, "metric": "cosine", "random_state": seed,
+                       "target_weight": 0.2, "guided_by": "groups"},
+              "hdbscan": {"dims": dims, "min_cluster_size": min_size, "min_samples": min_samples,
+                          "selection": "leaf", "noise": "nearest group"},
               "text_model": "ibm-granite/granite-embedding-small-english-r2"}
     return xy, labels, params
 
 
+URL = re.compile(r"https?://\S+|www\.\S+")
+
+
+def attach_noise(emb: np.ndarray, labels: np.ndarray) -> np.ndarray:
+    """Items HDBSCAN leaves ungrouped join the group with the nearest centre, so every item on the
+    map has a colour and a group name. Without any group, labels stay as they are."""
+    labels = labels.copy()
+    groups = sorted(set(labels.tolist()) - {-1})
+    if not groups:
+        return labels
+    centres = np.stack([emb[labels == g].mean(axis=0) for g in groups])
+    for i in np.where(labels == -1)[0]:
+        labels[i] = groups[int(np.argmin(((centres - emb[i]) ** 2).sum(axis=1)))]
+    return labels
+
+
 def tokens(text: str) -> list[str]:
-    return [w for w in re.findall(r"[a-z][a-z0-9+#.-]{2,}", text.lower()) if w not in STOPWORDS and not w.isdigit()]
+    text = URL.sub(" ", text)  # web addresses gave names like "design · users · https"
+    words = (w.rstrip(".-") for w in re.findall(r"[a-z][a-z0-9+#.-]{2,}", text.lower()))  # "ui." -> "ui"
+    return [w for w in words if len(w) > 2 and w not in STOPWORDS and not w.isdigit()]
+
+
+def _stem(w: str) -> str:
+    """users -> user, layouts -> layout; keeps 'ss' words (class) and short words."""
+    return w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
 
 
 def name_clusters(docs: dict[int, list[str]], top: int = 4) -> dict[int, list[str]]:
-    """c-TF-IDF: terms frequent in one cluster and rare in the others (doc 10 section 2, step 4)."""
-    tf = {c: Counter(t for d in ds for t in tokens(d)) for c, ds in docs.items()}
-    n_clusters = len(tf)
-    df = Counter(t for counts in tf.values() for t in counts)
+    """c-TF-IDF as in BERTopic: tf(t, c) * log(1 + A / f(t)), with A the average number of words per
+    group and f(t) the term's frequency over all groups, so words every group uses (\"users\", \"design\"
+    in a UI/UX team) rank low (doc 10 section 2, step 4). Plurals count with their singular."""
+    tf = {c: Counter(_stem(w) for d in ds for w in tokens(d)) for c, ds in docs.items()}
+    total = Counter()
+    for counts in tf.values():
+        total.update(counts)
+    avg = (sum(total.values()) / max(len(tf), 1)) or 1.0
     out = {}
     for c, counts in tf.items():
-        total = sum(counts.values()) or 1
-        scored = sorted(counts, key=lambda t: (counts[t] / total) * math.log(1 + n_clusters / df[t]), reverse=True)
+        n = sum(counts.values()) or 1
+        scored = sorted(counts, key=lambda w: (counts[w] / n) * math.log(1 + avg / total[w]), reverse=True)
         out[c] = scored[:top]
     return out
 
@@ -99,16 +138,16 @@ def run(conn: psycopg.Connection, qdrant: QdrantClient, team_id: str) -> dict:
     xy, labels, params = layout(vecs)
     # Center and scale to roughly [-1, 1] so clients can draw without knowing UMAP's units.
     xy = xy - xy.mean(axis=0)
-    xy = xy / (np.abs(xy).max() or 1.0)
+    xy = xy / (float(np.percentile(np.abs(xy), 98)) or 1.0)  # a few outliers may reach past 1
 
     rows = conn.execute(
-        """SELECT i.id::text AS id, coalesce(i.title, '') || ' ' || coalesce(i.note, '') || ' ' ||
+        """SELECT i.id::text AS id, coalesce(i.title, '') AS title, coalesce(i.note, '') || ' ' ||
                   coalesce(string_agg(left(c.content, 400), ' ' ORDER BY c.ord), '') AS doc
              FROM items i LEFT JOIN chunks c ON c.item_id = i.id AND c.team_id = i.team_id AND c.kind <> 'metadata'
             WHERE i.team_id = %s AND i.id = ANY(%s::uuid[]) GROUP BY i.id""",
         (team_id, ids),
     ).fetchall()
-    text = {r["id"]: r["doc"][:1500] for r in rows}
+    text = {r["id"]: (r["title"] + " ") * 3 + r["doc"][:1500] for r in rows}
     groups: dict[int, list[str]] = {}
     for item_id, label in zip(ids, labels):
         groups.setdefault(int(label), []).append(item_id)
