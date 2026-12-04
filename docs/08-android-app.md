@@ -1,4 +1,4 @@
-# 08 â€” Android App (Kotlin + Jetpack Compose)
+# 08 — Android App (Kotlin + Jetpack Compose)
 
 Built with Bazel (`rules_android`, `rules_kotlin`). rules_kotlin ships a Jetpack Compose
 example and supports `bazel mobile-install` [VERIFY against the pinned versions]. The
@@ -36,7 +36,7 @@ Behaviour:
 3. Open the Save screen with the shared content prefilled for review, plus note and tags fields.
 4. Queue the save in `WorkManager` so it survives the activity or process closing, runs when
    a network is available, and retries temporary connection/server failures. The pending
-   request (including its development token) is encrypted with an Android Keystore AES-GCM
+   request (including its session token) is encrypted with an Android Keystore AES-GCM
    key in app-private storage and deleted when the save succeeds, is already present, or
    fails permanently.
 5. Show "Saved" after creation, "Already saved in this team" for the API's duplicate response,
@@ -54,9 +54,11 @@ space; the API contract returns 2D layout coordinates.
 
 ## 4. Development backend connection
 
-Backend implementation notes (from repository issue #1):
+Authentication and API notes:
 
-- Development authentication uses `Authorization: Bearer <HYPERMIND_DEV_TOKEN>`. Real email/password sign-in and token refresh are not implemented yet. The token is a secret: request it privately and never commit it.
+- The Android app signs in with email and password using `POST /v1/auth/login`. The API returns a session token, which the app stores encrypted with Android Keystore and sends as `Authorization: Bearer <token>` on subsequent requests. Sign-out revokes it with `POST /v1/auth/logout`.
+- The loopback-only development token is not part of the Android sign-in flow. Never commit or share credentials or session tokens.
+- If a queued save receives `401`, the worker fails it instead of retrying and shows “Session expired. Sign in again and re-save this item.”
 - Use `http://10.0.2.2:8080` from the Android emulator. For a USB phone, run `adb reverse tcp:8080 tcp:8080` and use `http://127.0.0.1:8080`. The app selects the default address based on emulator vs physical device.
 - Call `GET /v1/me` without `X-Team-Id`, then let the user select one of `teams[]`. Send the chosen UUID in `X-Team-Id` on team routes.
 - `GET /v1/items?limit=30` lists the selected team's library. Poll every 3 seconds while any item is `queued` or `processing`; SSE is not implemented yet.
@@ -75,9 +77,9 @@ For local development the debug manifest permits cleartext HTTP so the app can r
 ## 6. Definition of done (hackathon)
 
 - [ ] Sign in, join team.
-- [ ] Share from Instagram, X, Chrome, Reddit apps â†’ item appears.
-- [ ] Share screenshot(s) â†’ `ui_reference` item(s).
-- [ ] Share `.md` file â†’ `skill` item.
+- [ ] Share from Instagram, X, Chrome, Reddit apps → item appears.
+- [ ] Share screenshot(s) → `ui_reference` item(s).
+- [ ] Share `.md` file → `skill` item.
 - [ ] Library live-updates.
 - [ ] Search works.
 - [ ] Item detail shows transcript, card, and status.
