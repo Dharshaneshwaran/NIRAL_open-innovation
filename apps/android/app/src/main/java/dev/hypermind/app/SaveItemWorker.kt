@@ -27,6 +27,10 @@ class SaveItemWorker(context: Context, parameters: WorkerParameters) : Worker(co
                     store.remove(id)
                     Result.success(Data.Builder().putString(KEY_OUTCOME, OUTCOME_DUPLICATE).build())
                 }
+                error.statusCode == 401 -> {
+                    store.remove(id)
+                    Result.failure(failure("Session expired. Sign in again and re-save this item."))
+                }
                 error.statusCode == 0 || error.statusCode == 408 || error.statusCode == 429 || error.statusCode >= 500 -> {
                     if (runAttemptCount >= MAX_RETRIES) {
                         store.remove(id)
