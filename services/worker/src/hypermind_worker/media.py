@@ -238,10 +238,14 @@ def transcribe(path: Path) -> tuple[list[Cue], str]:
     falls back to local Whisper if it fails (no credits, outage); the default is Whisper."""
     if os.environ.get("TRANSCRIBE_PROVIDER", "whisper").lower() == "elevenlabs" and os.environ.get("ELEVENLABS_API_KEY"):
         try:
-            return transcribe_elevenlabs(path), "elevenlabs"
+            cues = transcribe_elevenlabs(path)
+            log.info("transcribed %s with ElevenLabs (%s): %d cues", path.name, os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v2"), len(cues))
+            return cues, "elevenlabs"
         except (httpx.HTTPError, RuntimeError, ValueError) as e:
             log.warning("ElevenLabs transcription failed, using Whisper: %s", e)
-    return transcribe_whisper(path), "whisper"
+    cues = transcribe_whisper(path)
+    log.info("transcribed %s with Whisper: %d cues", path.name, len(cues))
+    return cues, "whisper"
 
 
 def transcribe_whisper(path: Path) -> list[Cue]:
