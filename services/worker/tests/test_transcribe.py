@@ -81,3 +81,10 @@ def test_has_audio_on_a_file_without_sound(tmp_path: Path):
         for packet in s.encode():
             out.mux(packet)
     assert media.has_audio(p) is False
+
+
+def test_has_video_finds_formats_in_carousel_entries():
+    assert media._has_video({"formats": [{"url": "x"}]})
+    assert media._has_video({"_type": "playlist", "entries": [{"formats": []}, {"url": "v.mp4"}]})
+    assert not media._has_video({"_type": "playlist", "entries": [{"formats": []}]})  # photos only
+    assert not media._has_video({})

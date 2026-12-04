@@ -61,6 +61,7 @@ class Media:
     upload_date: str | None  # YYYYMMDD from yt-dlp
     cues: list[Cue] = field(default_factory=list)
     transcript_source: str | None = None  # "subtitles" | "whisper" | "elevenlabs" | None
+    has_video: bool = True  # False for photo-only posts
     frames: list[Frame] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # user-safe remarks for partial results
 
@@ -275,7 +276,7 @@ def sample_frames(path: Path, duration_s: float | None, workdir: Path) -> list[F
     """Frames at 1 s, 25 %, 50 % and 75 % of the duration (05 section 4.4), decoded with PyAV."""
     import av
 
-    times = [1.0]
+    times = [min(1.0, duration_s / 2)] if duration_s else [1.0]  # clips shorter than 1 s too
     if duration_s and duration_s > 4:
         times += [duration_s * f for f in (0.25, 0.5, 0.75)]
     times = sorted({round(t, 1) for t in times if not duration_s or t < duration_s})[:5]
@@ -307,16 +308,28 @@ def ocr(path: Path) -> str:
     return " ".join(t.strip() for t in (res.txts or []) if t and t.strip())
 
 
+def _has_video(info: dict) -> bool:
+    """True if yt-dlp found something to download (the post itself or any carousel entry)."""
+    if info.get("formats") or info.get("url"):
+        return True
+    return any(_has_video(e) for e in (info.get("entries") or []) if isinstance(e, dict))
+
+
 def fetch_media(url: str, item_type: str) -> tuple[Media, Path]:
     """Returns the media and its temp folder. The caller must delete the folder (`cleanup`)."""
     workdir = Path(tempfile.mkdtemp(prefix="hm-media-"))
     try:
         opts = _ydl_opts(workdir)
-        info = _extract(url, {**opts, "skip_download": True}, download=False)
+        # ignore_no_formats_error: photo-only posts still give caption and author (yt-dlp 2026.x).
+        info = _extract(url, {**opts, "skip_download": True, "ignore_no_formats_error": True}, download=False)
         duration = info.get("duration")
         media = Media(info.get("title"), info.get("uploader") or info.get("channel"), info.get("description"),
                       duration, info.get("upload_date"))
         is_video = item_type == "video"
+        if not _has_video(info):
+            media.notes.append("This post has photos only; saved its caption")
+            media.has_video = False
+            return media, workdir
 
         if is_video:
             # Subtitles first (05 section 4.5): ask for one language only, to avoid 429s.

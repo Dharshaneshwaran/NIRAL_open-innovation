@@ -102,6 +102,8 @@ def extract_media(url: str, item_type: str) -> Extracted:
             raise FetchError(e.user_message, retryable=True) from e
         # Keep what the share gave us (shared text, note) in the metadata chunk: partial, not failed.
         return Extracted(item_type, None, None, None, [], "partial", e.user_message)
+    if not m.has_video:
+        item_type = "social_post"  # an Instagram photo post, not a reel
     window = media.VIDEO_WINDOW_S if item_type == "video" else media.REEL_WINDOW_S
     parts: list[Part] = []
     if m.description and m.description.strip():
@@ -121,7 +123,7 @@ def extract_media(url: str, item_type: str) -> Extracted:
     date = f"{m.upload_date[:4]}-{m.upload_date[4:6]}-{m.upload_date[6:]}" if m.upload_date and len(m.upload_date) == 8 else None
     # Instagram titles are generic ("Video by <account>"); the caption's first line says more.
     title = m.title
-    if (not title or title.lower().startswith("video by ")) and m.description:
+    if (not title or title.lower().startswith(("video by ", "post by "))) and m.description:
         title = note_title(m.description) or title
     return Extracted(item_type, title, m.uploader, date, parts, status, "; ".join(notes) or None,
                      int(m.duration_s * 1000) if m.duration_s else None, m.frames, workdir)
